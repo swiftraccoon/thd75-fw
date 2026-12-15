@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Firmware section definitions for the Kenwood TH-D75.
 
 Each section maps to a specific NOR flash region on the radio's
@@ -36,9 +39,9 @@ filenames produced by ``thd75-extract`` (e.g.,
 # The updater stores section start addresses ($SA= metadata) as physical
 # addresses including this offset; subtracting it gives the flash-relative
 # offset used as a section's filename and as SectionInfo.flash_address.
-# (Not to be confused with DDR base 0xC0000000, the main flat image's
-# evidence-backed runtime analysis base. Exact D75 low-boot copy/entry
-# mechanics remain unconfirmed.)
+# D75 Boot Program V1.01.00 copies the stock V1.03 main image to DDR at
+# 0xC0000000. Section sizes here describe the extracted files. The copy
+# extends 512 KiB beyond the end of the FIRMWARE file.
 FLASH_BASE: FlashAddress = FlashAddress(0x6000_0000)
 
 
@@ -93,7 +96,8 @@ SECTIONS: tuple[SectionInfo, ...] = (
         flash_address=FlashAddress(0x0020_0062),
         expected_size=2,
         description=(
-            "Stock V1.03 overlay bytes B0 1D; D75 early-boot meaning unconfirmed"
+            "Stock V1.03 two-byte overlay. No reference found in the captured "
+            "D75 Boot Program or FLDM loader."
         ),
     ),
     SectionInfo(
@@ -101,7 +105,8 @@ SECTIONS: tuple[SectionInfo, ...] = (
         flash_address=FlashAddress(0x0020_0040),
         expected_size=32,
         description=(
-            "Stock 32-byte overlay written last; D75 early-boot meaning unconfirmed"
+            "Stock 32-byte overlay written last. D75 Boot Program V1.01.00 "
+            "checks this marker during startup."
         ),
     ),
 )

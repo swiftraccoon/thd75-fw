@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Slow end-to-end checks of the orange-on-black theme against the real V1.03 updater."""
 
 from __future__ import annotations

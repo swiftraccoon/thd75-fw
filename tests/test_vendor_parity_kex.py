@@ -1,6 +1,9 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Vendor parity tests — KEX file format.
 
-Tag prefix conventions, value parsing forms (plain int, hex, quoted-LE-bytes),
+Tag prefix conventions, value parsing forms (plain int, hex, quoted hex numeral),
 and stock V1.03 known values. Cross-verified against vendor `p.cs` (single
 tag-line parser) and `j.cs` (KEX file outer reader).
 
@@ -16,7 +19,8 @@ Value forms (from vendor `p.cs:177-193`):
 - Comma-separated u32 array: `$something=0x01,0x02,0x03`
 
 Stock V1.03 KEX values (hardware-validated):
-- #TC=0, #FC=0x1DB0, #TU=1, #AF=1, per-segment $TT=0x0F
+- #TC=0, #FC=0x1DB0, #TU=1, #AF=1
+- Each $TT is a spaced hex numeral with value 0x0F00000000000000.
 - 7 segments total; all $SA start with 0x60xxxxxx
 """
 

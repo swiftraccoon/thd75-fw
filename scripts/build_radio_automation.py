@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Reproducibly build and audit the TH-D75 closed-loop automation overlay.
 
 The source must be the exact, hash-pinned V1.03 USB-storage recovery flat

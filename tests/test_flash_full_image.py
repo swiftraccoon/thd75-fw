@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Offline whole-package flash integration through the mock loader.
 
 A complete stock-shaped KEX is driven end to end with no serial port

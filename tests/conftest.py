@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Shared pytest fixtures for the thd75-fw test suite.
 
 This module is auto-discovered by pytest. Tests can request any

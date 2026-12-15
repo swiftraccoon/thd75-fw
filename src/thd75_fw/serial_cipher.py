@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Serial transfer cipher for the TH-D75 firmware update protocol.
 
 Reverse-engineered from ``Form1::b()`` (encrypt) and ``Form1::a()``

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Vendor parity tests — cipher layer.
 
 S-box, key derivation, scramble/descramble round-trip. Each test cites the

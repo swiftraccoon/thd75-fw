@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """One-retry-on-timeout retry policy.
 
 Mirrors the official updater's ``c(5000)`` pattern (5s timeout before

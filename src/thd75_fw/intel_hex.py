@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Intel HEX format parser for TH-D75 firmware images.
 
 After decryption, the firmware resource contains Intel HEX records
@@ -233,13 +236,17 @@ def _stream_end_errors(
         return []
     if pos < len(raw) and any(b not in (0x00, 0xFF) for b in raw[pos:]):
         return [
-            f"{len(raw) - pos} trailing byte(s) at offset {pos} did not form a "
-            f"complete record (no EOF marker seen)"
+            (
+                f"{len(raw) - pos} trailing byte(s) at offset {pos} did not form a "
+                f"complete record (no EOF marker seen)"
+            )
         ]
     if saw_any_record and not earlier_errors:
         return [
-            "Stream ended without an EOF (type 0x01) record; "
-            "truncation cannot be ruled out"
+            (
+                "Stream ended without an EOF (type 0x01) record; "
+                "truncation cannot be ruled out"
+            )
         ]
     return []
 
@@ -342,16 +349,18 @@ def record_checksum(payload: bytes) -> int:
 
 
 def patch_image(raw: bytes, changes: Iterable[ByteChange]) -> bytes:
-    """Apply byte changes to a packed Intel HEX stream.
+    """Apply byte changes to one section's packed Intel HEX stream.
 
     For each change, locates the data record covering ``change.offset``,
     verifies that the current byte equals ``change.expect``, then writes
-    ``change.value`` and recomputes that record's checksum.
+    ``change.value`` and recomputes that record's checksum. The caller
+    selects the section and checks any contexts or whole-section hashes.
 
     Args:
         raw: A packed Intel HEX stream.
-        changes: The byte changes to apply, each declaring its expected
-            current byte.
+        changes: Changes for this section only. Offsets count from the
+            start of the flat section image. This function does not read
+            ``change.section``.
 
     Returns:
         The patched packed stream — same length and record layout as
@@ -361,13 +370,11 @@ def patch_image(raw: bytes, changes: Iterable[ByteChange]) -> bytes:
     Raises:
         PatchVerificationError: if any change's ``expect`` does not match
             the current byte in the firmware.
-        ValueError: if an offset falls within no data record.
+        ValueError: if an offset is repeated or falls within no data record.
 
     """
-    # Build the pending dict and confirm every change is distinct by
-    # offset. ``Patch.__post_init__`` already enforces this for patches
-    # parsed via ``parse_patch``, but ``patch_image`` accepts a raw
-    # ``Iterable[ByteChange]`` from any caller — defense in depth.
+    # Patch checks (section, offset) pairs. A single stream has just one
+    # address space, including when the caller supplies changes directly.
     pending: dict[int, ByteChange] = {}
     for change in changes:
         if change.offset in pending:

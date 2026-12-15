@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 from __future__ import annotations
 
 import hashlib
@@ -179,8 +182,10 @@ _CONFIG_ROWS = (
     ("unlock_path", "cleartext FPROMOD; framed traffic in plaintext (xor_key=0)"),
     (
         "baud_plan",
-        "576000 (port open; FPROMOD at same rate); "
-        "no further change during the data phase",
+        (
+            "576000 (port open; FPROMOD at same rate); "
+            "no further change during the data phase"
+        ),
     ),
     (
         "baud_and_ack",
@@ -197,8 +202,10 @@ _CONFIG_ROWS = (
     ("forced_segments", "1"),
     (
         "qualification_target",
-        "segment 1 IMAGE_DATA: 360448 bytes, 1408 packets, "
-        f"payload_sha256={_IMAGE_DATA_SHA256}",
+        (
+            "segment 1 IMAGE_DATA: 360448 bytes, 1408 packets, "
+            f"payload_sha256={_IMAGE_DATA_SHA256}"
+        ),
     ),
     ("completion", "0x1DB0 as LE u32 (b0 1d 00 00)"),
     ("plan", "7 segments, 15,269,922 bytes"),
@@ -508,8 +515,10 @@ def test_rejects_additional_stock_body_restoration_as_nonqualification(
         ("forced_segments", "none"),
         (
             "qualification_target",
-            "segment 1 IMAGE_DATA; 360448 bytes; 1408 packets; "
-            f"payload_sha256={_IMAGE_DATA_SHA256}",
+            (
+                "segment 1 IMAGE_DATA; 360448 bytes; 1408 packets; "
+                f"payload_sha256={_IMAGE_DATA_SHA256}"
+            ),
         ),
         ("completion", "0x1DB0 as LE u16 (b0 1d)"),
     ],
@@ -663,7 +672,19 @@ def test_rejects_incomplete_footer_and_cli_returns_nonzero(
     trace.write(valid_path)
 
     assert main([str(valid_path)]) == 0
-    assert capsys.readouterr().out.startswith("VALID:")
+    captured = capsys.readouterr()
+    assert captured.out == (
+        f"VALID: {_EXACT_TRACE_FRAMES} frames; 4 written segments [1,3,5,6]; "
+        "42,370 chunks; 10,846,242 bytes\n"
+    )
+    assert captured.err == ""
+
+    assert main(["--summary", str(valid_path)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == (
+        f"VALID frames={_EXACT_TRACE_FRAMES} segments=4 chunks=42370 bytes=10846242\n"
+    )
+    assert captured.err == ""
 
     invalid_path = tmp_path / "invalid.trace"
     contents = valid_path.read_text(encoding="utf-8")
@@ -676,3 +697,93 @@ def test_rejects_incomplete_footer_and_cli_returns_nonzero(
     assert captured.out == ""
     assert captured.err.startswith("INVALID:")
     assert "frames recorded" in captured.err
+
+    assert main([str(invalid_path), "--summary"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "INVALID reason=invalid-trace\n"
+
+
+@pytest.mark.parametrize(
+    ("contents", "reason"),
+    [
+        (None, "missing-file"),
+        (b"\xffprivate-input", "invalid-encoding"),
+        (b"/private/owner-name,private-device,deadbeef\n", "invalid-trace"),
+    ],
+)
+def test_summary_omits_paths_and_malformed_input(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    contents: bytes | None,
+    reason: str,
+) -> None:
+    path = tmp_path / "private-name.trace"
+    if contents is not None:
+        _ = path.write_bytes(contents)
+    assert main(["--summary", str(path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"INVALID reason={reason}\n"
+
+
+def test_summary_omits_os_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--summary", str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "INVALID reason=unreadable-file\n"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [["--summary", "unquoted", "private-folder/trace"], ["--summary=private-path"]],
+)
+def test_summary_omits_invalid_arguments(
+    arguments: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        _ = main(arguments)
+    assert exc.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "INVALID reason=invalid-arguments\n"
+
+
+def test_summary_omits_payload_on_sequence_error(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "private-name.trace"
+    trace = _Trace()
+    trace.records[0].prefix = b"\xfe"
+    trace.write(path)
+
+    assert main([str(path)]) == 1
+    assert "got fe" in capsys.readouterr().err
+    assert main(["--summary", str(path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "INVALID reason=sequence\n"
+
+
+def test_summary_identifies_the_failed_check_without_trace_values(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    trace = _Trace()
+    path = tmp_path / "private-name.trace"
+    trace.notes[1] = (0, "unlocked at baud 9600 via keyed path")
+    trace.write(path)
+    assert main(["--summary", str(path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "INVALID reason=runtime-notes\n"
+
+    trace.config["source_digest"] = "private-identifier"
+    trace.write(path)
+    assert main(["--summary", str(path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "INVALID reason=configuration\n"

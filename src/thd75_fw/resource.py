@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Firmware resource extraction from the .NET updater PE.
 
 The TH-D75 firmware updater embeds all firmware data as a managed

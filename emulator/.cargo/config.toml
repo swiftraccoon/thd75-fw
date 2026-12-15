@@ -1,0 +1,4 @@
+# Keep the locked Unicorn sources even when another Unicorn 2.x happens to
+# be installed. Build from this directory so Cargo reads this configuration.
+[env]
+UNICORN_NO_PKG_CONFIG = "1"

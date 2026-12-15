@@ -13,19 +13,12 @@ target = "armv5te-none-eabi"
 
 [unstable]
 build-std = ["core"]
-# (Don't enable the `panic_immediate_abort` build-std feature — it was
-# promoted to a real panic strategy in 2026 and now lives under
-# `panic = "immediate-abort"`. We use `-C panic=abort` in rustflags,
-# which is the stable equivalent for our needs — the few extra bytes
-# of panic-prose machinery are inconsequential for a one-shot dumper.)
 
 [target.armv5te-none-eabi]
 rustflags = [
-    # Tell the linker to embed the build ID so stripped binaries remain
-    # traceable to their source build.
-    "-C", "link-arg=--build-id",
-    # The dumper has no allocator; abort on any panic so we never
-    # accidentally pull in libstd's panic-unwinding machinery.
+    # The payload has a panic handler and no unwinder. linker.ld discards
+    # unwind tables and ELF notes, including any GNU build ID. Record the
+    # flat image digest separately when comparing builds.
     "-C", "panic=abort",
 ]
 

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Display theme generator: recolours the TH-D75 White scheme."""
 
 from __future__ import annotations

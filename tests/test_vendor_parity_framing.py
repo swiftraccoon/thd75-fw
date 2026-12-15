@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 r"""Vendor parity tests — framing layer.
 
 Frame magic bytes, length field width/endianness, checksum algorithm,

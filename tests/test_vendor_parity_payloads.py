@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Vendor parity tests — verb payloads.
 
 Pins the per-verb payload byte layouts against vendor cites in n.cs

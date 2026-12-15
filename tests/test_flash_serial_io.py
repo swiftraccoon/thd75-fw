@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Tests for the exclusive FLDM serial-device boundary."""
 
 from __future__ import annotations

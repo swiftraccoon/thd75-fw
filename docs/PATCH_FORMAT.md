@@ -56,10 +56,12 @@ physical NOR or DDR address. See the [address reference](FORMAT.md#section-catal
 | `changes` | Required array of changes, declared with `[[changes]]`. |
 | `sections` | Optional tables of non-FIRMWARE section pins and version metadata. |
 
-Hash values must be strings containing exactly 64 hexadecimal characters.
-Unknown fields, blank required text, invalid field types, duplicate changes
-at the same section and offset, and duplicate context starting offsets are
-rejected. A declared `change_count` must match the expanded changes exactly.
+All hash pins are optional. Each supplied value must be a string of exactly
+64 hexadecimal characters. The manifest parser rejects unknown fields,
+blank required text and invalid field types. Within a section, change offsets
+must be unique and context starting offsets must be unique. Two sections can
+use the same offset. A declared `change_count` must match the expanded
+changes exactly.
 
 Top-level FIRMWARE pins are checked even if all byte changes target another
 section. Put FIRMWARE hashes at the top level; `[sections.FIRMWARE]` is rejected.
@@ -131,7 +133,7 @@ example, `orange-on-black` pins IMAGE_DATA and the FIRMWARE windows it changes,
 so it can follow compatible normal-GM firmware patches without requiring one
 complete FIRMWARE hash.
 
-Updater and encrypted-resource pins have output-specific rules:
+The commands check the following pins when supplied.
 
 | Check | `thd75-patch` | `thd75-repack` |
 | --- | --- | --- |
@@ -153,6 +155,25 @@ invocation can then verify that manifest's source and result updater pins.
 When `thd75-patch --resource FILE` selects an extracted encrypted resource,
 the positional updater is unused and no source updater hash is checked;
 section and plaintext KEX checks still apply.
+
+### Verification in Python
+
+When calling the library directly, choose the function that produces and
+checks the artifact you need.
+
+| Function | Checks |
+| --- | --- |
+| `Patch.verify_source` | Context windows and the source SHA-256 of the named flat section. With neither declared, any image passes this step. |
+| `intel_hex.patch_image` | Each `ByteChange.expect` before replacing the byte. Pass one section's changes per packed record stream. |
+| `kex.patch_kex`, `kex.patch_kex_stack` | Expected bytes, contexts, section source and result hashes and the rendered plaintext KEX hash for each stage. |
+| `kex.patch_resource` | The same checks for one stage, returning encrypted resource text. |
+| `kex.patch_resource_stack` | All `patch_resource` checks plus each stage's encrypted resource hash, including a single stage. |
+
+Pass a `Patch` to retain its contexts and hashes. Passing just its
+`changes` to `patch_kex` or `patch_resource` retains the expected-byte
+checks only. The KEX functions never receive the complete updater. The
+CLIs call `Patch.verify_updater_source` and `Patch.verify_updater_result`
+on executable bytes according to the table above.
 
 ## Output guarantees and hardware admission
 

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 # Type stubs for the ARM register identifiers the overlay auditor references.
 UC_ARM_REG_LR: int
 UC_ARM_REG_PC: int

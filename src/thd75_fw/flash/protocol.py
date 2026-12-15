@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """TH-D75 FLDM wire-protocol primitives — pure, sans-io.
 
 Frame layout: ``SYNC SYNC HH LL.. VV PP.. CC``

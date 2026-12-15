@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Rich-based ProgressListener — renders FlashSession events to a live UI."""
 
 from __future__ import annotations

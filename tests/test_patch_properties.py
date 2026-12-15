@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Property-based invariants for the Intel HEX patch engine.
 
 These tests use Hypothesis to generate random firmware images and

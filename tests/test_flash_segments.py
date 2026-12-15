@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Tests for thd75_fw.flash.segments."""
 
 from __future__ import annotations
@@ -572,8 +575,8 @@ class TestSplitForSafeZzzFlash:
     """The split mimics the official updater's exact resource order.
 
     The official Kenwood TH-D75 firmware updater writes the body with
-    0x40..0x7f erased, then CHECKBYTES, then FINAL_ZZZ last. Boot gating
-    remains a D74-derived D75 hypothesis.
+    0x40..0x7f erased, then CHECKBYTES, then FINAL_ZZZ last. Boot Program
+    V1.01.00 checks FINAL_ZZZ during startup. These tests cover ordering.
     """
 
     def _real_zzz(self) -> bytes:

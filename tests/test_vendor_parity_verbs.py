@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Vendor parity tests — verb opcodes.
 
 Parses the vendor `b.cs` enum (22 entries) and asserts our `Verb`,

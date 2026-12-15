@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """IDA Pro setup script for thd75-fw firmware sections.
 
 Drop into IDA's `python/` or run via File > Script File... after opening
@@ -48,11 +51,9 @@ import ida_segment
 import ida_ua
 import idc
 
-# The updater stores section addresses as offsets within the CPU-visible NOR
-# window. Main-firmware pointers instead follow the flat DDR mapping
-# C0000000+file_offset. Mapping that blob at DDR makes its handler pointers and
-# service tables resolve without inventing a separate runtime blob. This does
-# not prove the uncaptured D75 low bootloader's exact copy/entry semantics.
+# Extracted filenames give NOR-relative offsets. D75 Boot Program V1.01.00
+# copies the stock V1.03 main image to DDR and enters at 0xC0000000.
+# Map only bytes present in the extracted file.
 NOR_WINDOW_BASE: int = 0x6000_0000
 FIRMWARE_RUNTIME_BASE: int = 0xC000_0000
 REBASE_TO_ANALYSIS_ADDRESS: bool = True
@@ -209,10 +210,10 @@ def main() -> None:
         _annotate_arm_vectors(base)
         _msg("ARM exception vectors annotated; running auto-analysis...")
         ida_auto.plan_and_wait(seg.start_ea, seg.end_ea)
-        _msg("done. flat offset N is mapped to runtime address 0xC0000000 + N")
+        _msg("Stock V1.03 runtime address for file offset N is 0xC0000000 + N.")
         _msg(
-            "the updater stores this image at NOR source 0x60200000; exact "
-            "D75 low-boot copy/entry checks remain unconfirmed"
+            "D75 Boot Program V1.01.00 copies 3 MiB from 0x60200000 and enters "
+            "at 0xC0000000. The stock V1.03 file covers the first 2.5 MiB."
         )
     elif section_name in ("DATA_0160", "IMAGE_DATA", "FONT_DATA", "DATA_00E0"):
         _msg(f"{section_name} is a data blob, not code — no analysis applied.")
@@ -223,14 +224,14 @@ def main() -> None:
         _msg("  - FONT_DATA (Shift-JIS bitmaps):  no extractor yet")
     elif section_name == "CHECKBYTES":
         _msg(
-            "CHECKBYTES is the stock V1.03 B0 1D overlay at 0x60200062; "
-            "its D75 early-boot consumer and meaning are unconfirmed"
+            "CHECKBYTES is the stock V1.03 two-byte overlay at 0x60200062. "
+            "No reference to it was found in the captured Boot Program or FLDM loader."
         )
         ida_bytes.create_word(base, 2)
     elif section_name == "FINAL_ZZZ":
         _msg(
             "FINAL_ZZZ is the stock 32-byte overlay written last at "
-            "0x60200040; its D75 early-boot meaning is unconfirmed"
+            "0x60200040. D75 Boot Program V1.01.00 checks it during startup."
         )
 
 

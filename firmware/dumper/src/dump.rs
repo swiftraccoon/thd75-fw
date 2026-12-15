@@ -1,26 +1,10 @@
-//! Dump-region selection and the streaming loop itself.
-//!
-//! Kept in its own module so the `main` entry point reads as a
-//! configuration choice followed by a single function call:
-//!
-//! ```text
-//! fn kmain() -> ! {
-//!     let uart = init_uart();
-//!     drive(uart, DumpRegion::FullNor);
-//! }
-//! ```
-//!
-//! `#![forbid(unsafe_code)]` is stronger than the crate-level
-//! `deny(unsafe_code)`: it cannot be overridden by an inner
-//! `#[allow]`/`#[expect]`. The streaming loop has no business
-//! reaching for unsafe — every byte goes through the safe API in
-//! `dumper-omap`.
+//! Resolve a NOR range and stream its header and exact byte interval.
 
 #![forbid(unsafe_code)]
 
-use dumper_omap::nor;
 use dumper_omap::omap_l138::{NOR_WINDOW_BASE, NOR_WINDOW_LEN};
-use dumper_omap::uart::Uart;
+#[cfg(not(test))]
+use dumper_omap::{nor, uart::Uart};
 
 use crate::framing;
 
@@ -30,39 +14,28 @@ use crate::framing;
 /// the others remain part of the type so a one-line edit + rebuild
 /// switches between regions without touching the streaming loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(
-    dead_code,
-    reason = "Variants are the typed configuration surface — only one \
-              is selected by `crate::REGION` per build, but the others \
-              must remain part of the enum so an operator can edit \
-              `REGION` and rebuild without touching this module."
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Each payload build selects exactly one region through crate::REGION."
+    )
 )]
 pub(crate) enum DumpRegion {
-    /// Stream the entire 32 MiB NOR window
-    /// (`0x6000_0000..0x6200_0000`). The slow path — useful when we
-    /// genuinely want everything; ≈6 min at 921 600 bps.
+    /// Stream the entire 32 MiB NOR window (`0x6000_0000..0x6200_0000`).
     FullNor,
     /// Stream just the first 2 MiB (`0x6000_0000..0x6020_0000`).
     /// Stock updater images begin at `0x6020_0000`, so this low-NOR area is
-    /// omitted from them. D74 evidence makes it the candidate boot/loader
-    /// area, but the D75 contents and internal boundaries are unconfirmed.
-    /// ≈20 s at 921 600 bps.
+    /// omitted from them. Captured D75 evidence establishes the Boot Program
+    /// slot at NOR offsets `0x000000..0x020000` and the FLDM loader slot
+    /// at `0x020000..0x060000`. Both ranges exclude their upper bound.
     LowNorCandidate,
     /// Operator-supplied window. `start` is an absolute CPU address;
     /// `len` is in bytes. Clamped at runtime to the NOR window.
     ///
-    /// **`start` should be word-aligned** (a multiple of 4). The
-    /// streaming loop in [`drive`] walks word-by-word and the
-    /// `dumper_omap::nor::read_word` helper aligns the address
-    /// down to a word boundary internally. A non-aligned `start`
-    /// will emit the bytes from `start & !0b11` instead — silent
-    /// off-by-one to off-by-three at the head of the stream. The
-    /// shipped `FullNor` and `LowNorCandidate` variants are word-
-    /// aligned by construction, so this only affects operator-
-    /// edited builds that pick a non-aligned start.
+    /// An unaligned start consumes the remaining bytes of its first word.
     Custom {
-        /// Absolute CPU address to start the dump at. Must be
-        /// word-aligned for byte-accurate output (see variant doc).
+        /// Absolute CPU address of the first byte.
         start: u32,
         /// Number of bytes to stream.
         len: u32,
@@ -77,9 +50,8 @@ impl DumpRegion {
             Self::FullNor => (NOR_WINDOW_BASE, NOR_WINDOW_LEN),
             Self::LowNorCandidate => (NOR_WINDOW_BASE, 0x0020_0000),
             Self::Custom { start, len } => {
-                // Clamp start to the closed interval [window base, window
-                // end]. The previous lower-bound-only clamp underflowed in
-                // release builds when an operator supplied start > end.
+                // At or past the end, return an empty range. Clamp before
+                // subtraction to keep the remaining length representable.
                 let window_end = NOR_WINDOW_BASE + NOR_WINDOW_LEN;
                 let start = if start < NOR_WINDOW_BASE {
                     NOR_WINDOW_BASE
@@ -96,42 +68,100 @@ impl DumpRegion {
     }
 }
 
-/// Streams the selected region out the UART: 12-byte header
-/// ([`framing::build_header`]) followed by raw bytes, byte-by-byte.
-///
-/// This function never returns; on completion it flushes the UART and
-/// spins forever, so the host can power-cycle the radio at its leisure.
-pub(crate) fn drive(uart: Uart, region: DumpRegion) -> ! {
+/// Read each aligned word once, even for an unaligned first or last byte.
+fn stream(region: DumpRegion, mut read: impl FnMut(usize) -> u32, mut emit: impl FnMut(u8)) {
     let (start, length) = region.resolve();
-
-    // Header so the host can identify the stream and verify the size.
-    let header = framing::build_header(start, length);
-    uart.write_all(&header);
-
-    // Streaming loop. Walking words is one bus transaction per 4
-    // bytes — markedly faster than per-byte reads at high baud rates
-    // and the natural unit of NOR access.
-    let end = start.saturating_add(length);
-    let mut addr = start;
-    while addr < end {
-        // Word-aligned reads; trailing tail (length not divisible by 4)
-        // is handled by clamping `addr + 4` against `end`.
-        let word = nor::read_word(addr as usize);
-        let bytes = word.to_le_bytes();
-        let remaining = end - addr;
-        let to_emit = if remaining < 4 { remaining as usize } else { 4 };
-        // `to_emit` is in 1..=4 so the slice index is in-range by
-        // construction.
-        uart.write_all(&bytes[..to_emit]);
-        addr = addr.saturating_add(4);
+    for byte in framing::build_header(start, length) {
+        emit(byte);
     }
+    // resolve() bounds the sum by the end of NOR. The outer loop always
+    // advances one word, even if the first word contributes only one byte.
+    let end = start + length;
+    let mut addr = start & !3;
+    if length == 0 {
+        return;
+    }
+    while addr < end {
+        let bytes = read(addr as usize).to_le_bytes();
+        let skip = start.saturating_sub(addr) as usize;
+        for byte in bytes.into_iter().take((end - addr) as usize).skip(skip) {
+            emit(byte);
+        }
+        addr += 4;
+    }
+}
 
+/// Write a 12-byte header followed by raw bytes. Wait for UART drain
+/// without a timeout, then spin until reset.
+#[cfg(not(test))]
+pub(crate) fn drive(uart: Uart, region: DumpRegion) -> ! {
+    stream(region, nor::read_word, |byte| uart.write_byte(byte));
     uart.flush();
     loop {
-        // Yield nothing — the OMAP has no `wfi` analogue at ARMv5TE
-        // user level worth invoking from safe Rust; a tight spin is
-        // acceptable for a single-purpose payload that runs until the
-        // operator power-cycles the radio.
         core::hint::spin_loop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_bounds_and_empty_regions() {
+        let end = NOR_WINDOW_BASE + NOR_WINDOW_LEN;
+        let (start, len) = crate::REGION.resolve();
+        assert!(
+            (NOR_WINDOW_BASE..=end).contains(&start),
+            "start outside NOR"
+        );
+        assert!(len <= end - start, "configured range extends past NOR");
+        assert_eq!(
+            DumpRegion::LowNorCandidate.resolve(),
+            (NOR_WINDOW_BASE, 0x20_0000)
+        );
+        assert_eq!(
+            DumpRegion::FullNor.resolve(),
+            (NOR_WINDOW_BASE, NOR_WINDOW_LEN)
+        );
+        for (start, len, expected) in [
+            (0, u32::MAX, (NOR_WINDOW_BASE, NOR_WINDOW_LEN)),
+            (end - 1, 4, (end - 1, 1)),
+            (end, 1, (end, 0)),
+            (u32::MAX, u32::MAX, (end, 0)),
+        ] {
+            assert_eq!(DumpRegion::Custom { start, len }.resolve(), expected);
+        }
+    }
+
+    #[test]
+    fn every_alignment_preserves_address_length_and_payload() {
+        for offset in 0..4 {
+            for len in 0..=9 {
+                let start = NOR_WINDOW_BASE + offset;
+                let mut output = Vec::new();
+                let mut next = NOR_WINDOW_BASE as usize;
+                stream(
+                    DumpRegion::Custom { start, len },
+                    |address| {
+                        assert_eq!(address, next);
+                        next += 4;
+                        let first = address.to_le_bytes()[0];
+                        u32::from_le_bytes([first, first + 1, first + 2, first + 3])
+                    },
+                    |byte| output.push(byte),
+                );
+                let mut expected = b"D75D".to_vec();
+                expected.extend(start.to_le_bytes());
+                expected.extend(len.to_le_bytes());
+                expected.extend((offset..offset + len).map(|n| n.to_le_bytes()[0]));
+                assert_eq!(output, expected);
+                let words = if len == 0 {
+                    0
+                } else {
+                    (offset + len).div_ceil(4)
+                };
+                assert_eq!(next, (NOR_WINDOW_BASE + 4 * words) as usize);
+            }
+        }
     }
 }

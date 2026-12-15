@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """TH-D75 FLDM encrypted-unlock handshake and baud-rate negotiation.
 
 The D75 loader supports two unlock paths: a cleartext ``"FPROMOD"``

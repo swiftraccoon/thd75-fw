@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Patching of TH-D75 ``.KEX`` firmware files.
 
 The TH-D75 updater flashes either its embedded (encrypted) firmware
@@ -9,11 +12,10 @@ file-storage cipher (rolling-key XOR + alternating inversion) only to
 the embedded resource — an external file is read verbatim, so a
 plaintext ``.KEX`` needs no encryption.
 
-This module turns the encrypted updater resource into a plaintext
-``.KEX`` file with a small, targeted firmware patch applied. Every
-untouched byte stays identical to the official image; the affected
-Intel HEX record checksums and the block ``$CA`` checksum are
-recomputed so the updater and radio accept the result.
+This module can emit a patched plaintext ``.KEX`` or re-encode the
+encrypted updater resource. Each changed block gets updated Intel HEX
+record checksums and a recomputed ``$CA``. The caller handles executable
+repacking and any source or result updater hashes.
 
 Reverse-engineered from class ``j`` in THD75_Updater_E v1.03.000.
 """
@@ -709,11 +711,11 @@ def patch_kex(
 ) -> bytes:
     """Decrypt an updater resource and emit a patched plaintext .KEX.
 
-    Applies byte changes to every block their section names, fixes the
-    Intel HEX record checksums of the records that changed, recomputes
-    each patched block's ``$CA`` checksum over its ``$CS``/``$CL`` region,
-    and renders the result. Every other byte of every block stays
-    identical to the official image.
+    Each section's changes update its Intel HEX record checksums and
+    ``$CA`` over the ``$CS``/``$CL`` region. A ``Patch`` can also set
+    ``$VA`` and declare contexts, section hashes and a plaintext KEX
+    result hash. Encrypted resource and updater hashes are outside this
+    operation.
 
     Args:
         resource_text: The encrypted updater resource text.
@@ -730,6 +732,7 @@ def patch_kex(
             offset is invalid (see ``intel_hex.patch_image``).
         PatchVerificationError: if any change's ``expect`` does not
             match the current byte.
+        PatchIntegrityError: if a context, section hash or KEX hash differs.
 
     """
     resolved_changes, selected_patch = _resolve_patch(changes)
@@ -743,10 +746,10 @@ def patch_kex(
 def patch_kex_stack(resource_text: str, patches: Sequence[Patch]) -> bytes:
     """Apply ``patches`` in order to one decrypted resource and render the .KEX.
 
-    Every stage's contexts, byte expects and source pins are verified against
-    the image as it stands when that stage runs; every stage's result pins are
-    verified on its own output. A patch meant to stack must therefore pin only
-    what its own stage determines (the theme pins IMAGE_DATA, never FIRMWARE).
+    Each stage sees the previous stage's images. It checks expected bytes,
+    contexts and any section source hashes against those images, then checks
+    its own section result hashes and plaintext KEX result hash if supplied.
+    Encrypted resource and updater hashes are outside this operation.
 
     Raises:
         ValueError: if ``patches`` is empty, or on any engine error.
@@ -875,15 +878,13 @@ def patch_resource(
     resource_text: str,
     changes: Patch | Iterable[ByteChange],
 ) -> str:
-    """Patch the blocks of an *encrypted* updater resource in place.
+    """Return the patched encrypted resource with the original line layout.
 
-    Decrypts the resource line by line — preserving every line, its exact
-    marker character, blank lines, and CRLF endings — applies the byte
-    patches to every block their section names, recomputes the affected
-    record checksums and each patched block's ``$CA``, then re-ciphers.
-    The result is byte-length-identical to the input and differs only
-    where the patch lands, so it can be spliced straight back into the
-    updater ``.exe``.
+    Each section's changes update its Intel HEX record checksums and
+    ``$CA``. A ``Patch`` can also set ``$VA`` and declare contexts, section
+    hashes and a plaintext KEX result hash. Use ``patch_resource_stack``
+    with a one-element sequence to check the encrypted resource hash too.
+    Updater hashes are the caller's responsibility.
 
     Args:
         resource_text: The encrypted updater resource text.
@@ -902,6 +903,7 @@ def patch_resource(
             invalid (see ``intel_hex.patch_image``).
         PatchVerificationError: if any change's ``expect`` does not
             match the current byte.
+        PatchIntegrityError: if a context, section hash or KEX hash differs.
 
     """
     resolved_changes, selected_patch = _resolve_patch(changes)
@@ -1031,8 +1033,10 @@ def _encode_resource_lines(
 def patch_resource_stack(resource_text: str, patches: Sequence[Patch]) -> str:
     """Apply ``patches`` in order to an encrypted resource, stage by stage.
 
-    Each stage's ``result_encrypted_resource_sha256`` is checked on that
-    stage's own output. See ``patch_kex_stack`` for the stacking contract.
+    After each ``patch_resource`` call, check that stage's optional
+    ``result_encrypted_resource_sha256`` against the ASCII bytes of its
+    output. This also applies to a one-stage stack. The caller handles
+    updater hashes.
 
     Raises:
         ValueError: if ``patches`` is empty, or on any engine error.

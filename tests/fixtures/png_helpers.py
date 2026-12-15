@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Synthetic 8-bit PNG builder for theme tests (independent of the decoder)."""
 
 from __future__ import annotations

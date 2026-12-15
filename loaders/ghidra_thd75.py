@@ -2,6 +2,9 @@
 # @author thd75-fw
 # @description Annotates ARM exception vectors and configures section
 #              metadata for binaries produced by thd75-extract.
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Ghidra post-import script for thd75-fw firmware sections.
 
 USAGE
@@ -25,7 +28,7 @@ Other extracted sections are mapped to their CPU-visible NOR addresses
 (``0x60000000 + filename_offset``). Set
 ``REBASE_TO_ANALYSIS_ADDRESS = False`` below to keep file-offset zero.
 
-For FIRMWARE: also marks the 8 ARM exception vectors as code, names
+For FIRMWARE: also marks the 7 active ARM exception vectors as code, names
 them, and disassembles. Other sections are data blobs — pointed at
 the right `thd75-fw` CLI tool for structured access.
 """
@@ -36,11 +39,9 @@ from ghidra.app.cmd.disassemble import DisassembleCommand
 from ghidra.program.model.listing import CodeUnit
 from ghidra.program.model.symbol import SourceType
 
-# The extracted filename stores a NOR-relative source offset. Main-firmware
-# code and data use a flat runtime mapping at DDR_BASE; standalone data blobs
-# use their CPU-visible NOR address so code xrefs can resolve if later imported
-# into a shared program. The exact low-boot copy/entry implementation remains
-# unknown until the D75 bootloader is captured.
+# Extracted filenames give NOR-relative offsets. D75 Boot Program V1.01.00
+# copies the stock V1.03 main image to DDR and enters at 0xC0000000.
+# Map only bytes present in the extracted file.
 NOR_WINDOW_BASE = 0x60000000
 FIRMWARE_RUNTIME_BASE = 0xC0000000
 REBASE_TO_ANALYSIS_ADDRESS = True
@@ -159,11 +160,10 @@ def main():
     if section_name == "FIRMWARE":
         annotate_arm_vectors(base)
         print("ARM exception vectors annotated.")
-        print("Mapped the flat main image at runtime DDR 0xC0000000.")
-        print("A pointer 0xC0000000 + N now resolves to flat-image offset N;")
-        print("the updater stores the same image at NOR source 0x60200000.")
+        print("Stock V1.03 runtime address for file offset N is 0xC0000000 + N.")
         print(
-            "The uncaptured D75 low bootloader's exact copy/entry checks remain unknown."
+            "D75 Boot Program V1.01.00 copies 3 MiB from 0x60200000 and enters "
+            "at 0xC0000000. The stock V1.03 file covers the first 2.5 MiB."
         )
         print("Trigger 'Auto Analyze' from the Analysis menu to cascade.")
     elif section_name in ("DATA_0160", "IMAGE_DATA", "FONT_DATA", "DATA_00E0"):
@@ -174,11 +174,13 @@ def main():
         print("  - DATA_00E0 (AMBE2+ DSP):     no extractor (proprietary)")
         print("  - FONT_DATA (Shift-JIS):       no extractor yet")
     elif section_name == "CHECKBYTES":
-        print("CHECKBYTES is the stock V1.03 B0 1D overlay written at 0x60200062.")
-        print("Its D75 early-boot consumer and meaning are not yet confirmed.")
+        print(
+            "CHECKBYTES is the stock V1.03 two-byte overlay at 0x60200062. "
+            "No reference to it was found in the captured Boot Program or FLDM loader."
+        )
     elif section_name == "FINAL_ZZZ":
         print("FINAL_ZZZ is the stock 32-byte overlay written last at 0x60200040.")
-        print("Its D75 early-boot consumer and meaning are not yet confirmed.")
+        print("D75 Boot Program V1.01.00 checks it during startup.")
 
 
 main()

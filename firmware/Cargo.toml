@@ -1,21 +1,65 @@
-# Virtual Cargo workspace for the bare-metal firmware payloads that
-# `thd75-flash` flashes onto the TH-D75. These crates target the radio's
-# ARM926EJ-S core (OMAP-L138, ``armv5te-none-eabi``) and have nothing in
-# common with the host-targeting Python parent package — they live in
-# this subdirectory so the Python tooling can find their build artifacts
-# (``firmware/dumper/target/.../dumper.bin``) and ship them as payloads.
-#
-# Members:
-#   * dumper-omap  — OMAP-L138 SoC register definitions + safe MMIO
-#                    wrappers (the *only* crate where `unsafe` lives,
-#                    behind reasoned `#[allow]` blocks).
-#   * dumper       — `#![forbid(unsafe_code)]` dumper application that
-#                    streams the radio's 32 MiB NOR flash out the UART.
-#
-# Both crates are no_std, pinned to the nightly toolchain in
-# rust-toolchain.toml because the ``armv5te-none-eabi`` target is Tier-3
-# and requires ``-Z build-std=core``.
-
+# Experimental ARM payload and MMIO library. The default build selects
+# the low 2 MiB of NOR and uses physical UART0. Raw hardware writes are
+# disabled in thd75-flash. Build outputs live under firmware/target/.
 [workspace]
-resolver = "2"
-members = ["dumper-omap", "dumper"]
+members = ["dumper", "dumper-omap"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-2.0-or-later"
+publish = false
+
+[workspace.lints.rust]
+elided_lifetimes_in_paths = "deny"
+let_underscore_drop = "deny"
+missing_debug_implementations = "deny"
+missing_docs = "deny"
+non_ascii_idents = "deny"
+single_use_lifetimes = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+unreachable_pub = "deny"
+# The ARM entry point, linker sections and volatile I/O require local exceptions.
+unsafe_code = "deny"
+unused_crate_dependencies = "deny"
+unused_import_braces = "deny"
+unused_qualifications = "deny"
+unused_results = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+expect_used = "deny"
+indexing_slicing = "deny"
+missing_assert_message = "deny"
+missing_const_for_fn = "deny"
+nursery = { level = "deny", priority = -1 }
+panic = "deny"
+pedantic = { level = "deny", priority = -1 }
+restriction = { level = "allow", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
+# Use narrow, reasoned expectations that expire when a diagnostic disappears.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+format_push_string = "deny"
+infinite_loop = "deny"
+mem_forget = "deny"
+module_name_repetitions = "allow"
+multiple_crate_versions = "allow"
+todo = "deny"
+unimplemented = "deny"
+# Keep pub(crate) explicit for helpers shared across private modules.
+redundant_pub_crate = "allow"
+
+[workspace.lints.rustdoc]
+bare_urls = "deny"
+broken_intra_doc_links = "deny"
+invalid_codeblock_attributes = "deny"
+missing_crate_level_docs = "deny"
+private_intra_doc_links = "deny"
+unescaped_backticks = "deny"

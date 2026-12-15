@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Sanity tests for the MockRadio test fixture.
 
 The fixture is only worth trusting for a whole-package flash if its

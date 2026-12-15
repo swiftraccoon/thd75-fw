@@ -220,6 +220,41 @@ private, use a new filename for each run, and preserve the corresponding
 artifact and logs. The stock trace validator does not qualify a patched
 artifact or replace its required post-flash checks.
 
+### Share a qualification result without the trace
+
+For a completed stock qualification trace, run the offline validator with
+`--summary` to produce a single line suitable for a troubleshooting report.
+
+```bash
+python -m thd75_fw.flash.qualification --summary recovery/native-qualification.trace
+```
+
+Success prints validated frame, segment, chunk and byte counts. Failure
+prints a fixed category such as `INVALID reason=sequence` to standard error. The summary
+omits paths, payload bytes and detailed exceptions.
+
+| Category | What to check locally |
+| --- | --- |
+| `invalid-arguments` | Command syntax and quoting of the trace path |
+| `missing-file`, `unreadable-file` | File location and read access |
+| `invalid-encoding` | Trace text encoding |
+| `invalid-trace` | File format and completeness, including the final frame count |
+| `configuration` | Flasher source fingerprint, stock image identity and qualification settings |
+| `runtime-notes` | Required observations recorded during the session |
+| `sequence` | Recorded frame order and expected replies |
+
+The summary runs the same checks as the ordinary validator. For details,
+rerun locally without `--summary` using the exact source tree that produced
+the trace. Keep that diagnostic output private.
+
+The validator compares the trace's `source_digest` with a hash of the paths
+and **exact file bytes** listed in
+[`flash/diagnostics.py`](../src/thd75_fw/flash/diagnostics.py).
+Even a comment edit in a listed module changes that fingerprint. Preserve
+the source revision and any uncommitted edits alongside the private trace.
+A `configuration` failure can occur before any frame is examined. Restore
+the matching sources for historical analysis and leave the trace intact.
+
 ## Diagnostics and troubleshooting
 
 - A rejected artifact, encrypted-resource error, or wrong packet-size error
@@ -231,8 +266,9 @@ artifact or replace its required post-flash checks.
 - `--probe-only` performs the unlock probe; `--probe-target` additionally
   enters the loader and reads target identity. Neither sends a NOR-write
   verb, but both change loader state. Disconnect USB and fully power-cycle
-  afterward. SETUP calibration modes are specialist preflight operations,
-  documented with the [capture workflow](https://github.com/swiftraccoon/thd75-fw/blob/main/firmware/CAPTURE.md).
+  afterward. The [SETUP calibration modes](https://github.com/swiftraccoon/thd75-fw/blob/main/firmware/CAPTURE.md#service-9r-baseline)
+  also advance loader state. Disconnect USB and fully power-cycle after
+  every calibration session, including a failed one.
 - The CLI's Full Reset reminder is for successful updates. Follow the
   artifact-specific first-operation requirements before attempting any
   capture or automation, and retain failure evidence before another write.

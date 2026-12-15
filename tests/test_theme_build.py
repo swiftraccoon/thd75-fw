@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Tests for theme construction from synthetic FIRMWARE and IMAGE_DATA sections."""
 
 from __future__ import annotations

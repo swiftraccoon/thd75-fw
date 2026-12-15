@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Post-build safety audit for the TH-D75 NOR-flash dumper image.
 
 Confirms invariants about the linked `dumper` ELF and flat binary that cannot be
@@ -8,8 +11,9 @@ expressed in source-code lints:
    firmware_header) has a load address inside the DDR window
    (`0xC000_0000`-`0xC400_0000`). Catches a misplaced
    `#[link_section]` that would otherwise quietly drop code into the
-   NOR window that precedes the official main-firmware image. Its D75 contents
-   and partition boundaries are not yet known.
+   NOR window that precedes the official main-firmware image. The low-NOR
+   Boot Program and FLDM loader slots are captured; the remaining contents
+   are not fully known.
 
 2. **NOR literal-pool inventory**: every NOR-window address
    (`0x6000_0000`-`0x6200_0000`) that appears anywhere in the binary
@@ -20,8 +24,9 @@ expressed in source-code lints:
 
 3. **Stock-image byte parity**: the ELF entry point, vector table, D75
    FINAL_ZZZ/CHECKBYTES overlays, two copy descriptors, erased padding,
-   and code offset match the layout observed in stock V1.03. This does not
-   establish which fields the uncaptured D75 bootloader consumes.
+   and code offset match the layout observed in stock V1.03. Captured stage 0
+   consumes FINAL_ZZZ and primary descriptor fields `0xC8`/`0xD0`; byte parity
+   still does not prove custom-payload acceptance.
 
 4. **Copy bounds**: the flat image fits within both descriptor copy
    lengths, the D75 main-firmware slot, and the DDR window.
@@ -34,6 +39,7 @@ a human-readable summary.
 from __future__ import annotations
 
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -137,21 +143,16 @@ class Section:
 def _run(tool: str, *args: str) -> str:
     """Run `tool args...`, returning captured stdout. Exit on failure."""
     try:
-        # The executable is a full path discovered under the developer's own
-        # rustup toolchain directory and every argument is a string literal, so
-        # no untrusted input reaches the process. S603 cannot be resolved
-        # otherwise because the toolchain path is not a compile-time literal.
+        # Resolve rustc and LLVM using the firmware workspace's toolchain
+        # even when the caller invokes this script from the repository root.
         return subprocess.check_output(  # noqa: S603
             [tool, *args],
+            cwd=Path(__file__).resolve().parent,
             text=True,
             stderr=subprocess.STDOUT,
         )
     except FileNotFoundError:
-        _fail(
-            f"{tool} not found on PATH. Install with: "
-            f"rustup component add llvm-tools-preview --toolchain "
-            f"nightly-2026-05-20",
-        )
+        _fail(f"build tool not found: {tool}")
     except subprocess.CalledProcessError as exc:
         _fail(f"{tool} failed:\n{exc.output}")
 
@@ -163,27 +164,18 @@ def _fail(msg: str) -> NoReturn:
 
 
 def _llvm_objdump() -> str:
-    """Locate the llvm-objdump binary from the pinned nightly toolchain.
-
-    `rustup which` only exposes the standard cargo/rustc/rustdoc set,
-    not the `llvm-tools-preview` binaries — those live under the
-    toolchain's `lib/rustlib/<host-triple>/bin/` directory. We mirror
-    the discovery pattern the Makefile uses for `llvm-objcopy`.
-    """
-    home = Path.home() / ".rustup" / "toolchains"
-    if not home.exists():
-        _fail(f"rustup toolchains directory not found at {home}")
-    candidates = sorted(home.glob("nightly-2026-05-20*/lib/rustlib/*/bin/llvm-objdump"))
-    if not candidates:
-        # Fall back to any nightly's copy.
-        candidates = sorted(home.glob("nightly*/lib/rustlib/*/bin/llvm-objdump"))
-    if not candidates:
+    """Use the same toolchain as the Makefile, including custom rustup homes."""
+    rustc = shutil.which("rustc")
+    if rustc is None:
+        _fail("rustc missing from PATH. Install the firmware toolchain with rustup.")
+    libdir = Path(_run(rustc, "--print", "target-libdir").strip())
+    objdump = libdir.parent / "bin" / "llvm-objdump"
+    if not objdump.is_file():
         _fail(
-            "llvm-objdump not found in any nightly toolchain. Install with: "
-            "rustup component add llvm-tools-preview --toolchain "
-            "nightly-2026-05-20",
+            f"missing {objdump}. Run rustup component add llvm-tools-preview "
+            "from the firmware directory.",
         )
-    return str(candidates[0])
+    return str(objdump)
 
 
 def parse_sections(objdump_h_output: str) -> list[Section]:
@@ -325,8 +317,10 @@ def audit_start_address(start_address: int | None) -> list[str]:
         return ["could not parse ELF start address from llvm-objdump -f"]
     if start_address != DDR_START:
         return [
-            f"ELF entry point must be vector-table base 0x{DDR_START:08X}, "
-            f"got 0x{start_address:08X}",
+            (
+                f"ELF entry point must be vector-table base 0x{DDR_START:08X}, "
+                f"got 0x{start_address:08X}"
+            ),
         ]
     return []
 
@@ -405,8 +399,10 @@ def audit_binary_layout(bin_bytes: bytes) -> list[str]:
     """
     if len(bin_bytes) <= TEXT_OFFSET:
         return [
-            f"dumper.bin is only {len(bin_bytes)} bytes; it must contain "
-            f"the 0x{HEADER_SIZE:X}-byte header and non-empty code",
+            (
+                f"dumper.bin is only {len(bin_bytes)} bytes; it must contain "
+                f"the 0x{HEADER_SIZE:X}-byte header and non-empty code"
+            ),
         ]
     failures: list[str] = []
     failures.extend(_audit_vector_table(bin_bytes))
@@ -450,8 +446,10 @@ def _audit_finalization(bin_bytes: bytes) -> list[str]:
     actual_finalization = bin_bytes[FINALIZATION_OFFSET:VERSION_OFFSET]
     if actual_finalization != expected_finalization:
         return [
-            "finalization bytes at 0x40..0x7F do not match D75 V1.03 "
-            "FINAL_ZZZ + erased complete word + CHECKBYTES B0 1D + erased padding",
+            (
+                "finalization bytes at 0x40..0x7F do not match D75 V1.03 "
+                "FINAL_ZZZ + erased complete word + CHECKBYTES B0 1D + erased padding"
+            ),
         ]
     return []
 
@@ -575,8 +573,10 @@ def audit_binary_size_vs_sections(
     )
     if len(bin_bytes) != expected_size:
         return [
-            f"dumper.bin is {len(bin_bytes):,} bytes but ELF loadable sections "
-            f"span {expected_size:,} bytes from DDR base",
+            (
+                f"dumper.bin is {len(bin_bytes):,} bytes but ELF loadable sections "
+                f"span {expected_size:,} bytes from DDR base"
+            ),
         ]
     return []
 

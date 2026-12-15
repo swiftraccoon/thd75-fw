@@ -2,30 +2,26 @@
  * Shared linker script for the TH-D75 firmware payloads (dumper, etc.).
  *
  * Candidate TH-D75 image layout. The byte offsets and stock descriptor
- * values are confirmed from the official V1.03 update resources. The claim
- * that the D75 early bootloader copies the main-firmware slot to DDR and
- * jumps to its first word is inherited from TH-D74 reverse engineering and
- * remains unconfirmed until the D75 bootloader is captured.
+ * values are confirmed from the official V1.03 update resources. Captured
+ * D75 Boot Program V1.01.00 confirms stage 0 compares FINAL_ZZZ at
+ * `0x60200040`, copies `copy_length` bytes from `0x60200000` to
+ * `load_address` (`0xC0000000`), and branches there.
  *
- * The DDR layout, load address, copy-length field, and ZZZ-marker
- * string `"ZZzo..(-_- ) EX-5210 2022-07-20\0"` were verified
- * against bytes extracted from the official Kenwood TH-D75 firmware
- * updater (the descriptor at NOR offset `0x002000C0` of the main
- * firmware section decodes to the same field arrangement the layout
- * below produces. Fields believed boot-relevant from the D74 analysis —
- * load address `0xC0000000` and copy length — match exactly).
+ * The primary descriptor begins at NOR offset `0x002000C0`. Stage 0
+ * reads the load address at image offset `0xC8` and the copy length
+ * at `0xD0`. The slot size below bounds the file supplied to the updater.
  */
 
-/* Match the D74-derived first-word jump hypothesis. Making the ELF agree
- * lets static tooling catch internal drift; it is not proof of D75 behavior. */
+/* Match the captured D75 stage-0 copy/jump contract. Making the ELF agree
+ * lets static tooling catch internal drift; custom-payload acceptance still
+ * needs hardware qualification. */
 ENTRY(__vector_table)
 
 MEMORY
 {
     /* NOR flash main-firmware slot. We don't actually link into FLASH.
      * Recording the slot here lets tools cross-reference the candidate
-     * source location; the D74-derived copy-to-DDR behavior is unconfirmed
-     * on D75. */
+     * source location; captured stage 0 copies the main slot to DDR. */
     FLASH (rx)  : ORIGIN = 0x60200000, LENGTH = 0x00280000  /* exact stock V1.03 main envelope */
     DDR   (rwx) : ORIGIN = 0xC0000000, LENGTH = 0x04000000  /* 64 MiB */
 }
@@ -37,12 +33,14 @@ SECTIONS
     __ddr_end = ORIGIN(DDR) + LENGTH(DDR);
 
     /* The firmware header MUST be at the start of the image:
-     *   0x00 .. 0x40 : ARM exception vectors (8 × 4-byte branches)
+     *   0x00 .. 0x40 : 8 ARM vector loads followed by 8 handler addresses
      *   0x40 .. 0x80 : ZZZ marker (firmware_image_finalization)
      *   0x80 .. 0x100: version + primary and secondary descriptors
      *   0x100.. 0x200: erased padding; stock code begins at 0x200
-     * D74 analysis assigns boot semantics to the descriptor and ZZZ fields;
-     * the D75 consumer behavior remains to be captured. */
+     * Captured D75 stage 0 assigns boot semantics to FINAL_ZZZ and the
+     * primary descriptor fields `0xC8`/`0xD0`; it does not consume the
+     * secondary descriptor or CHECKBYTES. Captured FLDM loader stage 1
+     * likewise has no CHECKBYTES reference. */
     .firmware_header ORIGIN(DDR) : ALIGN(4)
     {
         /* lld treats FILL as a four-byte pattern. FILL(0xFF) expands to
@@ -74,6 +72,8 @@ SECTIONS
     } > DDR
 
     __image_end    = .;
+    /* Linked size for the slot bound below. The stage-0 descriptor has
+     * its own fixed 3 MiB copy length in dumper/src/header.rs. */
     __copy_length  = __image_end - ORIGIN(DDR);
     __flash_image_end = ORIGIN(FLASH) + __copy_length;
 
@@ -86,17 +86,14 @@ SECTIONS
         __bss_end = .;
     } > DDR
 
-    /* Stack lives at the top of DDR and grows downward. 64 KiB of stack
-     * is wildly more than the dumper needs, but DDR is plentiful and the
-     * generous margin makes a stray recursion bug fail loudly rather
-     * than quietly corrupt the BSS. */
+    /* The reset routine allocates banked stacks downward from here.
+     * The linker does not enforce a runtime stack limit. */
     __stack_top = ORIGIN(DDR) + LENGTH(DDR);
 
     /DISCARD/ :
     {
-        /* Strip every unwinding / exception-table section — we panic-abort
-         * and have no unwinder. Leaving these in would silently bloat
-         * the .bin. */
+        /* The payload has no unwinder. Omit unwind tables and build
+         * metadata from the flat binary. */
         *(.ARM.exidx*)
         *(.ARM.extab*)
         *(.note .note.*)

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Minimal PNG handling for the image database: chunks, PLTE edits, 8-bit decoding.
 
 The firmware's images are non-interlaced 8-bit PNGs, either grayscale

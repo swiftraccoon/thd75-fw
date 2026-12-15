@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Derive a display theme patch from the stock FIRMWARE and IMAGE_DATA sections."""
 
 from __future__ import annotations

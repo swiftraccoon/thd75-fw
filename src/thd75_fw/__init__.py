@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Kenwood TH-D75 firmware extraction and cipher tools.
 
 This package exposes the cipher and parser primitives used by the
@@ -99,7 +101,7 @@ from .voice import (
     classify_language,
 )
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 
 __all__ = [
     "DEFAULT_KEY",

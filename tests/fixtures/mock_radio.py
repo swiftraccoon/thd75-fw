@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """In-memory FLDM-like loader for integration tests.
 
 Implements the SerialIO contract via duck typing — FlashSession can't

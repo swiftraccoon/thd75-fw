@@ -26,23 +26,59 @@ accepts only the exact official final-overlay streams described in the
 Scoped extraction still checks every block's address metadata and rejects any
 checksum error in the selected section.
 
+## Inspect the layout without extracting files
+
+Run either command to print a report to standard output. The second accepts
+an encrypted updater resource you have already extracted.
+
+```bash
+thd75-extract TH-D75_V103_e.exe --layout
+thd75-extract --layout --resource updater-resource.txt
+```
+
+The command works offline and writes no files. It reads every section,
+checks the Intel HEX records with the same stock overlay exceptions as
+full extraction, and reports sections in updater order. Omit the output
+directory, `--verify` and `--section` for this mode.
+
+- **File** is the reconstructed size including gaps. **Transfer**, **Erase**
+  and **Checksum** are the byte counts declared by the updater. A dash
+  means the field is missing. Zero is an explicit value.
+- **File overlaps** use NOR offsets and exclude the end address. The two
+  small stock overlays fall inside FIRMWARE. Adding the rows together
+  would count those offsets twice.
+- **Runtime copy** appears only for an exact match to the known V1.03
+  canonical plaintext KEX digest. The extra 512 KiB lies outside the
+  extracted file. Other resources show an unknown runtime copy, even
+  if their section names and sizes match stock.
+
+See [file, transfer and runtime sizes](FORMAT.md#file-transfer-and-runtime-sizes)
+for the V1.03 numbers. The report describes the resource. Use the separate
+flasher checks to determine whether a particular artifact is admitted.
+
 ## Verify against known-good files
 
 ```bash
 thd75-extract TH-D75_V103_e.exe ./out/ --verify ./known-good/
 ```
 
-The reference directory must exist and contain `.bin` files with the standard
-extracted filenames. The command compares each reference file byte-for-byte
-with its extracted counterpart and fails on missing or differing output.
-With `--section FIRMWARE`, it compares only `FIRMWARE_0x00200000.bin` and
-requires that reference file to exist.
+Use separate output and reference directories. The reference directory must
+already contain at least one `.bin` file with a standard extracted filename.
+Before writing any sections, the command checks that outputs are distinct
+and that no output shares a file with a reference, including through
+symbolic or hard links.
+
+Each reference must match a file written by this extraction byte-for-byte.
+A subset of the sections is enough. Files left over from an earlier run
+cannot satisfy verification. With `--section FIRMWARE`, the command requires
+and compares only `FIRMWARE_0x00200000.bin`. A comparison failure leaves the
+extracted files available for inspection.
 
 ## Serial cipher (encrypt/decrypt individual packets)
 
 ```bash
 thd75-serial-cipher decrypt packet.bin -o plain.bin
-thd75-serial-cipher encrypt plain.bin -o packet.bin
+thd75-serial-cipher encrypt plain.bin -o roundtrip.bin
 thd75-serial-cipher selftest
 ```
 
@@ -177,17 +213,17 @@ sys.stdout.buffer.write(decrypt(sys.stdin.buffer.read()))
 
 ## Development tests
 
-From a repository checkout, install the development dependencies and run the
-Python checks:
+From a repository checkout, install the development dependencies and run
+the Python checks.
 
 ```bash
-uv sync --group dev
-make check
+uv sync --locked --group dev
+make check-python
 ```
 
-`make check` runs formatting, lint, strict type checks, pytest, and the
-firmware Python tool tests. Tests use simulated transports and do not contact
-hardware. Tests marked `slow` are skipped by default; include them explicitly:
+`make check-python` runs formatting, lint, strict type checks, pytest and the
+firmware Python tool tests. Tests use simulated transports. To include
+cases marked `slow`, run the following command.
 
 ```bash
 uv run pytest tests/ --run-slow
@@ -199,5 +235,6 @@ This applies to some default tests as well as slow tests; `--run-slow` enables
 the marker but does not supply missing inputs. Obtain reference inputs from
 the official updater and retain their provenance privately. Firmware images,
 local captures, and private qualification traces must stay out of commits.
-For Rust payload build and audit checks, see the repository's
-[firmware workspace](https://github.com/swiftraccoon/thd75-fw/blob/main/firmware/README.md).
+Use `make check` for Python and both Rust workspaces. See the
+[contributor guide](https://github.com/swiftraccoon/thd75-fw/blob/main/CONTRIBUTING.md)
+for build dependencies and firmware-specific checks.

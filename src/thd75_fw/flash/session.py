@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """TH-D75 FLDM flash session orchestrator.
 
 Drives the full per-segment sequence: handshake → entry verbs →
@@ -602,8 +605,8 @@ def _setup_calibration_descriptor(address: int, value: int) -> SegmentDescriptor
     Every fixed field comes from the planned D75 V1.03 oracle probe. In
     particular, ``erase_length`` and ``checksum_length`` are zero and the
     host never follows SETUP with BEGIN, DATA, END, VERIFY, or COMPLETE.
-    That constrains the *host command sequence*; the uncaptured loader's
-    target-side SETUP implementation is still unknown.
+    Those limits apply to the host command sequence. They do not establish
+    that SETUP leaves all device state unchanged.
     """
     return SegmentDescriptor(
         flash_start_addr=address,
@@ -1029,10 +1032,10 @@ class FlashSession:
     ) -> TargetInfo:
         """Handshake + official entry ordering through QUERY_TARGET, then stop.
 
-        This sends no known NOR erase/program/finalization verb, but the D75
-        loader itself has not been captured, so target-side nonmutation is not
-        asserted. It advances FLDM state. Close the transport and power-cycle
-        the radio after every exit, successful or otherwise.
+        This sends no known NOR erase/program/finalization verb. The sequence
+        advances FLDM state and may have other effects on the device. Close
+        the transport and power-cycle the radio after every exit, successful
+        or otherwise.
 
         Use this to validate the framed-protocol round-trip (XOR
         encoding, framing, decoding) and to read the radio's target
@@ -1079,9 +1082,9 @@ class FlashSession:
         A response other than the expected ``0`` stops immediately; in
         particular, the default path never sends another SETUP after result 1.
 
-        The host sends no known NOR erase/program/finalization verb. That is
-        not proof that the uncaptured target-side SETUP handler cannot mutate
-        state. Close the transport and fully power-cycle after every exit.
+        The host sends no known NOR erase/program/finalization verb. SETUP
+        may still change device state. Close the transport and fully
+        power-cycle after every exit.
         """
         descriptors, expected_results = _setup_calibration_plan(
             allow_mismatch_repeat=False,
@@ -1226,8 +1229,7 @@ class FlashSession:
     # no keepalive verb to refresh it with. OpenWood's D74 client calls it
     # "the loader timeout window used during firmware update traffic" with
     # no figure and no citation, and that is a D74 statement regardless.
-    # Settling it needs the loader itself, which lives in the uncaptured
-    # NOR below 0x00200000.
+    # The low-NOR capture alone does not establish a D75 timeout duration.
     #
     # The host-side consequence is therefore a rule of practice, not a
     # measured budget: never idle. The vendor's flow has no host-initiated

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Regression tests for the target payload's post-build safety audit."""
 
 from __future__ import annotations

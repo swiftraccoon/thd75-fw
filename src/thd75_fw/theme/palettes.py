@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The IMAGE_DATA secondary table: 18 RGB565 display palettes.
 
 Header word 0x2C points at a table of 18 little-endian u32 offsets, each

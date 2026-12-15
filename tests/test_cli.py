@@ -1,6 +1,9 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Tests for the CLI entry points.
 
-These exercise the four console scripts via in-process function calls
+These exercise the console scripts via in-process function calls
 with monkeypatched ``sys.argv``. Subprocess-based tests would be more
 realistic but slower and harder to debug; the entry points themselves
 are thin wrappers around already-tested library code, so the focus
@@ -259,13 +262,7 @@ class TestSerialCipher:
 
 
 class TestExtractEndToEnd:
-    """Drive a synthetic encrypted resource through the full extract pipeline.
-
-    Synthesizes a tiny encrypted resource and runs it through the full
-    ``_run_extract`` pipeline (resource → decrypt → Intel HEX → write).
-    Exercises the heaviest 40-line block in cli.py that otherwise only the
-    manual real-firmware E2E covers.
-    """
+    """Drive synthetic updater resources through extraction and verification."""
 
     @staticmethod
     def _resource_with_exact_v103_overlays(
@@ -439,6 +436,168 @@ class TestExtractEndToEnd:
         _ = resource_path.write_text(encrypted_text, encoding="utf-8")
         return resource_path
 
+    @staticmethod
+    def _verify_args(resource_path: Path, output: Path, reference: Path) -> list[str]:
+        return [
+            "thd75-extract",
+            "/unused.exe",
+            str(output),
+            "--resource",
+            str(resource_path),
+            "--verify",
+            str(reference),
+        ]
+
+    @pytest.mark.parametrize(
+        "alias",
+        [
+            "same",
+            "dotdot",
+            "directory-link",
+            "output-link",
+            "reference-link",
+            "hard-link",
+        ],
+    )
+    def test_verify_protects_references_before_writing_any_section(
+        self,
+        alias: str,
+        monkeypatch: MonkeyPatch,
+        capsys: CaptureFixture[str],
+        tmp_path: Path,
+        exact_v103_resource: Path,
+    ) -> None:
+        reference = tmp_path / "known-good"
+        reference.mkdir()
+        output = tmp_path / "out"
+        original = reference / "FINAL_ZZZ_0x00200040.bin"
+        destination = output / original.name
+        if alias == "same":
+            output = reference
+        elif alias == "dotdot":
+            output = reference / "new" / ".."
+        elif alias == "directory-link":
+            output.symlink_to(reference, target_is_directory=True)
+        else:
+            output.mkdir()
+        if alias == "reference-link":
+            original.symlink_to(destination)
+        _ = original.write_bytes(b"known good")
+        if alias == "output-link":
+            destination.symlink_to(original)
+        elif alias == "hard-link":
+            destination.hardlink_to(original)
+
+        monkeypatch.setattr(
+            sys, "argv", self._verify_args(exact_v103_resource, output, reference)
+        )
+        with pytest.raises(SystemExit) as exc_info:
+            main_extract()
+
+        assert exc_info.value.code == 2
+        assert "--verify" in capsys.readouterr().err
+        assert original.read_bytes() == b"known good"
+        # FINAL_ZZZ is last. Discovering its conflict during the write loop
+        # would leave the first six outputs on disk.
+        assert {path.name for path in reference.iterdir()} == {original.name}
+        assert {path.name for path in output.resolve().iterdir()} == {original.name}
+
+    def test_verify_cannot_create_its_own_missing_reference_target(
+        self,
+        monkeypatch: MonkeyPatch,
+        tmp_path: Path,
+        exact_v103_resource: Path,
+    ) -> None:
+        reference = tmp_path / "known-good"
+        reference.mkdir()
+        output = tmp_path / "out"
+        name = "FIRMWARE_0x00200000.bin"
+        (reference / name).symlink_to(output / name)
+        monkeypatch.setattr(
+            sys, "argv", self._verify_args(exact_v103_resource, output, reference)
+        )
+        with pytest.raises(SystemExit) as exc_info:
+            main_extract()
+        assert exc_info.value.code == 1
+        assert not output.exists()
+
+    def test_verify_rejects_two_outputs_sharing_one_file(
+        self,
+        monkeypatch: MonkeyPatch,
+        tmp_path: Path,
+        exact_v103_resource: Path,
+    ) -> None:
+        reference = tmp_path / "known-good"
+        reference.mkdir()
+        output = tmp_path / "out"
+        output.mkdir()
+        firmware = output / "FIRMWARE_0x00200000.bin"
+        _ = firmware.write_bytes(b"keep")
+        (output / "IMAGE_DATA_0x00600000.bin").hardlink_to(firmware)
+        # A subsequent IMAGE_DATA write would replace FIRMWARE with this byte
+        # and make the incorrect reference appear to match.
+        _ = (reference / firmware.name).write_bytes(b"\x00")
+        monkeypatch.setattr(
+            sys, "argv", self._verify_args(exact_v103_resource, output, reference)
+        )
+        with pytest.raises(SystemExit) as exc_info:
+            main_extract()
+        assert exc_info.value.code == 2
+        assert firmware.read_bytes() == b"keep"
+
+    def test_filtered_verify_cannot_overwrite_a_different_reference(
+        self,
+        monkeypatch: MonkeyPatch,
+        tmp_path: Path,
+        exact_v103_resource: Path,
+    ) -> None:
+        reference = tmp_path / "known-good"
+        reference.mkdir()
+        output = tmp_path / "out"
+        output.mkdir()
+        name = "FIRMWARE_0x00200000.bin"
+        _ = (reference / name).write_bytes(b"\xde\xad\xbe\xef")
+        other = reference / "IMAGE_DATA_0x00600000.bin"
+        _ = other.write_bytes(b"keep")
+        (output / name).hardlink_to(other)
+        args = self._verify_args(exact_v103_resource, output, reference)
+        monkeypatch.setattr(sys, "argv", [*args, "--section", "FIRMWARE"])
+        with pytest.raises(SystemExit) as exc_info:
+            main_extract()
+
+        assert exc_info.value.code == 2
+        assert other.read_bytes() == b"keep"
+
+    def test_verify_requires_output_from_this_run(
+        self,
+        monkeypatch: MonkeyPatch,
+        capsys: CaptureFixture[str],
+        tmp_path: Path,
+        exact_v103_resource: Path,
+    ) -> None:
+        reference = tmp_path / "known-good"
+        reference.mkdir()
+        output = tmp_path / "out"
+        output.mkdir()
+        _ = (reference / "FIRMWARE_0x00200000.bin").write_bytes(b"\xde\xad\xbe\xef")
+        _ = (output / "previous.bin").write_bytes(b"left over")
+        monkeypatch.setattr(
+            sys, "argv", self._verify_args(exact_v103_resource, output, reference)
+        )
+        # A reference subset is valid even if the destination contains old files.
+        main_extract()
+        assert "Verification: PASS" in capsys.readouterr().err
+
+        _ = (reference / "previous.bin").write_bytes(b"left over")
+        with pytest.raises(SystemExit) as exc_info:
+            main_extract()
+
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert "FIRMWARE_0x00200000.bin: MATCH" in err
+        assert "previous.bin: MISSING" in err
+        assert "Verification: FAIL" in err
+
     @pytest.mark.parametrize("reference", ["empty", "missing"])
     def test_unfiltered_verify_fails_with_nothing_to_compare(
         self,
@@ -448,22 +607,13 @@ class TestExtractEndToEnd:
         tmp_path: Path,
         exact_v103_resource: Path,
     ) -> None:
-        resource_path = exact_v103_resource
         reference_dir = tmp_path / "reference"
         if reference == "empty":
             reference_dir.mkdir()
         monkeypatch.setattr(
             sys,
             "argv",
-            [
-                "thd75-extract",
-                "/unused.exe",
-                str(tmp_path / "out"),
-                "--resource",
-                str(resource_path),
-                "--verify",
-                str(reference_dir),
-            ],
+            self._verify_args(exact_v103_resource, tmp_path / "out", reference_dir),
         )
 
         with pytest.raises(SystemExit) as exc_info:

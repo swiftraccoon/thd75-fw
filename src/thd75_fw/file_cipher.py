@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """File-storage cipher for the TH-D75 firmware updater.
 
 Reverse-engineered from class ``j`` in THD75_Updater_E v1.03.000

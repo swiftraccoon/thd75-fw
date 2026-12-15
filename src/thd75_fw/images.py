@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Image extraction from the TH-D75 IMAGE_DATA section.
 
 The input to ``load()`` is the raw byte content of the IMAGE_DATA section

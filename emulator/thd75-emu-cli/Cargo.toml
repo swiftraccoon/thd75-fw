@@ -1,0 +1,16 @@
+[package]
+name = "thd75-emu-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Scripted TH-D75 emulation and display capture"
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+png = "0.18"
+thd75-emu.workspace = true

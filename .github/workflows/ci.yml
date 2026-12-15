@@ -10,29 +10,56 @@ permissions:
   contents: read
 
 jobs:
+  emulator:
+    name: Rust emulator (synthetic tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev cmake pkg-config ninja-build libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
+      - run: cd emulator && rustup toolchain install --no-self-update
+      - run: make check-emulator
+      - name: Check the minimum supported Rust version
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          cd emulator && cargo +1.95.0 check --workspace --all-targets --locked
+
+  firmware:
+    name: ARM firmware build, host tests and static audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - run: cd firmware && rustup toolchain install --no-self-update
+      - run: make check-firmware PYTHON=python
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.15"
       # Pinned to the uv.lock version: select = ["ALL"] gains rules with new
       # ruff releases, so an unpinned install could fail unchanged code.
-      - run: pip install ruff==0.15.12
-      - run: ruff format --check src tests scripts firmware loaders
-      - run: ruff check src tests scripts firmware loaders
+      - run: pip install ruff==0.17.7
+      - run: ruff format --check src tests scripts firmware loaders typings
+      - run: ruff check src tests scripts firmware loaders typings
 
   typecheck:
     name: Type Check (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install package and type-checker dependencies
@@ -49,7 +76,7 @@ jobs:
         # to uv.lock so a new release cannot fail unchanged code.
         run: >-
           pip install -e . pytest pytest-cov hypothesis tomli
-          types-pyserial==3.5.0.20260712 unicorn==2.1.4 mypy==2.0.0 pyright==1.1.409
+          types-pyserial==3.5.0.20261206 unicorn==2.1.4 mypy==2.4.1 pyright==1.1.414
       # Both read their file lists and strictness settings from pyproject.toml.
       - run: mypy
       - run: pyright
@@ -59,10 +86,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e . pytest hypothesis
@@ -74,10 +101,10 @@ jobs:
     name: Package validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.15"
       - run: pip install build twine
       - run: python -m build
       - run: python -m twine check dist/*
@@ -86,13 +113,13 @@ jobs:
     name: Coverage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.15"
       - run: pip install -e . pytest pytest-cov hypothesis
       - run: PYTHONPATH=src pytest tests/ --cov=thd75_fw --cov-report=xml --cov-report=term
-      - uses: codecov/codecov-action@v6
+      - uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.xml

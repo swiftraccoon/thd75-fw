@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Render a theme build as a catalog patch TOML using the hex run form."""
 
 from __future__ import annotations

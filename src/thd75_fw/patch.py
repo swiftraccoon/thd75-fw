@@ -1,10 +1,11 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Firmware patch abstraction for the TH-D75 updater.
 
-Patches are first-class objects (the ``Patch`` dataclass) carrying a list
-of byte changes. Each change declares both the expected current byte and
-the new byte; the engine verifies expect bytes against the firmware
-before writing, so patches applied to the wrong firmware version,
-double-applied, or against corrupted firmware are caught and rejected.
+Each ``Patch`` names the bytes to replace and their expected source values.
+The engine checks those bytes as it applies the changes. Optional context
+windows and SHA-256 pins extend verification beyond the changed bytes.
 
 A built-in catalog of vetted patches ships in ``thd75_fw/patches/``;
 users can also write their own TOML patches and pass them to the CLI by
@@ -63,9 +64,10 @@ def _validate_section(section: object) -> None:
 class ByteChange:
     """One byte mutation in a firmware patch.
 
-    ``offset`` is into the FIRMWARE block's flat image. The engine reads
-    ``expect`` from the firmware before writing ``value``, raising
-    ``PatchVerificationError`` on mismatch — no blind writes.
+    ``offset`` counts bytes from the start of the named section's flat
+    image. The default section is FIRMWARE. ``intel_hex.patch_image``
+    raises ``PatchVerificationError`` if the byte differs from ``expect``
+    before writing ``value``.
     """
 
     offset: int
@@ -119,11 +121,11 @@ class ByteChange:
 
 @dataclass(frozen=True, slots=True)
 class ByteContext:
-    """An unchanged source-byte window that must match before patching.
+    """A source-byte window that must match before patching.
 
-    Context windows pin the complete instructions surrounding a patch, not
-    merely the individual bytes whose values change. ``offset`` is a flat
-    FIRMWARE-image offset and ``expect`` is the exact byte sequence there.
+    ``offset`` counts bytes from the start of the named section's flat image.
+    The expected sequence can include both changed and unchanged bytes,
+    for example a complete instruction around a single-byte change.
     """
 
     offset: int
@@ -153,11 +155,11 @@ class ByteContext:
 
 @dataclass(frozen=True, slots=True)
 class SectionHashes:
-    """Whole-image SHA-256 pins for one non-FIRMWARE section.
+    """Optional whole-image SHA-256 pins and version for one non-FIRMWARE section.
 
     FIRMWARE keeps the top-level ``source_sha256`` / ``result_sha256``
-    fields of ``Patch``; this type carries the same two pins for every
-    other section a patch touches.
+    fields of ``Patch``. Other sections may declare either digest, a
+    ``$VA`` version, or any combination of the three.
     """
 
     section: str
@@ -198,9 +200,10 @@ class SectionHashes:
 class Patch:
     """A firmware patch: a named, described bundle of byte changes.
 
-    Patches are loaded from TOML (the built-in catalog under
-    ``thd75_fw/patches/`` or any file the user supplies) and applied by
-    the engine via their ``changes`` tuple.
+    Load manifests from the built-in catalog or a TOML file. The patch
+    engine groups ``changes`` by section and checks each expected byte.
+    The ``verify_*`` methods check only the contexts and digests supplied
+    for the named artifact. A mismatch raises ``PatchIntegrityError``.
     """
 
     name: str
@@ -291,10 +294,8 @@ class Patch:
 
     def _validate_unique_changes(self) -> None:
         """Reject two changes at the same offset of the same section."""
-        # Duplicate-offset changes silently lose the first one when
-        # the engine dedupes by offset (see intel_hex.patch_image);
-        # reject at construction so the safety invariant holds. Offsets
-        # are only duplicates within one section.
+        # Different sections can use the same offset. The engine passes
+        # each group to intel_hex.patch_image as a separate record stream.
         keys = [(change.section, change.offset) for change in self.changes]
         if len(keys) != len(set(keys)):
             duplicates = sorted({key for key in keys if keys.count(key) > 1})
@@ -321,7 +322,7 @@ class Patch:
 
     @property
     def touched_sections(self) -> tuple[str, ...]:
-        """Every section named by a change, a context or a hash pin, sorted.
+        """Every section named by a change, context, hash pin or version, sorted.
 
         The top-level ``source_sha256`` and ``result_sha256`` pins belong to
         FIRMWARE, so a patch that changes only another section still has its
@@ -346,7 +347,12 @@ class Patch:
         return None if pins is None else pins.version
 
     def verify_source(self, image: bytes, section: str = FIRMWARE_SECTION) -> None:
-        """Fail closed unless ``image`` satisfies every source invariant of ``section``."""
+        """Check the section's source context windows and optional SHA-256 pin.
+
+        The engine checks individual ``ByteChange.expect`` values later in
+        ``intel_hex.patch_image``. With no contexts or source pin for this
+        section, this method accepts any image.
+        """
         for context in self.contexts:
             if context.section != section:
                 continue
@@ -370,7 +376,7 @@ class Patch:
             _verify_sha256(label=label, expected=expected, data=image)
 
     def verify_result(self, image: bytes, section: str = FIRMWARE_SECTION) -> None:
-        """Fail closed unless the patched raw image of ``section`` hashes exactly."""
+        """Check the patched section's raw image if a result SHA-256 is pinned."""
         if section == FIRMWARE_SECTION:
             expected = self.result_sha256
             label = "patched firmware"
@@ -382,7 +388,7 @@ class Patch:
             _verify_sha256(label=label, expected=expected, data=image)
 
     def verify_kex_result(self, rendered_kex: bytes) -> None:
-        """Fail closed unless the deterministically rendered KEX is exact."""
+        """Check the rendered plaintext KEX if a result SHA-256 is pinned."""
         if self.result_kex_sha256 is not None:
             _verify_sha256(
                 label="patched KEX",
@@ -391,7 +397,7 @@ class Patch:
             )
 
     def verify_updater_source(self, updater: bytes) -> None:
-        """Fail closed unless the input updater executable is exact."""
+        """Check the input updater executable if a source SHA-256 is pinned."""
         if self.source_updater_sha256 is not None:
             _verify_sha256(
                 label="source updater",
@@ -400,7 +406,7 @@ class Patch:
             )
 
     def verify_encrypted_resource_result(self, resource_data: bytes) -> None:
-        """Fail closed unless the patched encrypted resource is exact."""
+        """Check the encrypted resource bytes if a result SHA-256 is pinned."""
         if self.result_encrypted_resource_sha256 is not None:
             _verify_sha256(
                 label="patched encrypted resource",
@@ -409,7 +415,7 @@ class Patch:
             )
 
     def verify_updater_result(self, updater: bytes) -> None:
-        """Fail closed unless the final repacked updater executable is exact."""
+        """Check the repacked executable if a result SHA-256 is pinned."""
         if self.result_updater_sha256 is not None:
             _verify_sha256(
                 label="repacked updater",

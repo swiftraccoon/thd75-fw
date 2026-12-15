@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Scheme twins: pixel-identical indexed PNGs whose palettes differ per scheme.
 
 The firmware ships most indexed icons twice, one PLTE per scheme, and

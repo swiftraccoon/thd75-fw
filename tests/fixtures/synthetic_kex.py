@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Scaled-down stock-shaped plaintext ``.KEX`` artifacts for offline tests.
 
 The stock V1.03 package is seven segments and about 15.3 MB of ``$DL``.
@@ -34,7 +37,7 @@ from thd75_fw.flash.segments import (
 #: declares.
 STOCK_DATA_UNIT = 0x400
 
-#: Vendor ``$TT`` mask, little-endian quoted-hex form.
+#: Vendor ``$TT`` mask as a quoted hex numeral, most significant digits first.
 _STOCK_TARGET_TYPE = '"0F 00 00 00 00 00 00 00"'
 
 #: Bytes per Intel HEX data record, matching the stock artifact.

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """TH-D75 firmware flasher.
 
 Speaks the Kenwood FLDM (FldmLoader) serial protocol to a TH-D75 in

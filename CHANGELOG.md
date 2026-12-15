@@ -8,6 +8,53 @@ under a `0.x` minor-version-as-breaking-change policy until `1.0.0`.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-15
+
+### Added
+
+- The [Rust firmware emulator](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/README.md)
+  runs stock V1.03 offline using local firmware files, simulated peripherals
+  and storage. Build the desktop menu browser or headless CLI from source.
+  The PyPI package remains pure Python.
+- [`thd75-extract --layout`](docs/USAGE.md#inspect-the-layout-without-extracting-files)
+  reports section lengths and overlapping file ranges without writing files.
+  An exact stock V1.03 resource match also shows the main image's runtime
+  copy and the 512 KiB outside the extracted file.
+- The [qualification validator](docs/FLASHING.md#share-a-qualification-result-without-the-trace)
+  accepts `--summary` to show validated counts or a fixed failure category
+  without including the trace path or payload.
+- A checkout-only stage-0 probe compares installed bytes using FLDM SETUP.
+  [Measurements from 2026-12-13](https://github.com/swiftraccoon/thd75-fw/blob/main/firmware/CAPTURE.md#capture-evidence)
+  cover the boot markers, USB1 registers and primary copy descriptor after
+  boot. The register values at the boot decision and the I2C response
+  remain unverified.
+- The [format reference](docs/FORMAT.md) documents Boot Program selection
+  and copy behavior, menu and PF descriptors, RTOS tasks and queues,
+  framebuffer composition and font glyphs.
+
+### Changed
+
+- Extended the supported Python versions through 3.15 and refreshed the
+  dependency lockfile and CI tools. The minimum remains Python 3.10.
+- Added GPL-3.0-only SPDX headers to the Python sources and type stubs.
+  The license is unchanged. Local and CI lint checks now cover the stubs.
+- Updated section descriptions, loader messages and the format reference
+  to reflect the captured D75 Boot Program V1.01.00. Low NOR remains
+  protected and the supported hardware workflows are unchanged.
+- `make check` now checks Python, the Rust emulator and the experimental
+  ARM payload. Use `make check-python` for the Python-only workflow.
+- Both Rust workspaces enforce stricter lint and documentation rules.
+  Custom UART rates in the experimental payload now take a `NonZeroU32`.
+
+### Fixed
+
+- `thd75-extract --verify` rejects aliased output and reference files before
+  writing. Leftover files can no longer satisfy a comparison.
+- The experimental dumper honors unaligned custom start addresses and
+  computes the UART divisor without overflowing for large custom rates.
+- Corrected task numbering, PF assignment details and the documentation
+  of optional patch hashes.
+
 ## [0.3.1] - 2026-09-24
 
 ### Changed
@@ -347,7 +394,8 @@ runtime behavior are unchanged.
 - `docs/FORMAT.md`: consolidated reference for cipher algorithms, section
   layout, OMAP-L138 memory map, and voice/image database structures.
 
-[Unreleased]: https://github.com/swiftraccoon/thd75-fw/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/swiftraccoon/thd75-fw/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/swiftraccoon/thd75-fw/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/swiftraccoon/thd75-fw/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/swiftraccoon/thd75-fw/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/swiftraccoon/thd75-fw/compare/v0.1.0...v0.2.0

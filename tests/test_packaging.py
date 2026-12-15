@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The package must import with only its declared runtime dependencies."""
 
 from __future__ import annotations

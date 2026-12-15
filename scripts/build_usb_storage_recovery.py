@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Reproducibly build and audit the TH-D75 USB-storage recovery overlay.
 
 The assembly is linked at its final CPU addresses.  This tool builds it twice,

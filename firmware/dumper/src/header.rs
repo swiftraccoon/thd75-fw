@@ -3,17 +3,18 @@
 //! Layout, byte-for-byte, in `linker.ld`:
 //!
 //! ```text
-//! 0x0000 .. 0x0040 : .firmware_header.vectors      — 8 vectors + literals
-//! 0x0040 .. 0x0080 : .firmware_header.finalization — ZZZ + complete/checkword
-//! 0x0080 .. 0x0100 : .firmware_header.body         — version + 2 descriptors
+//! 0x0000 .. 0x0040 : .firmware_header.vectors        8 vectors + literals
+//! 0x0040 .. 0x0080 : .firmware_header.finalization   ZZZ + complete/checkword
+//! 0x0080 .. 0x0100 : .firmware_header.body           version + 2 descriptors
 //! 0x0100 .. 0x0200 : erased (`0xFF`) header padding
 //! ```
 //!
 //! The offsets and bytes below are confirmed from the official V1.03 update
-//! resources. Their runtime interpretation by the D75's uncaptured early
-//! bootloader is not yet confirmed. The working hypothesis that FINAL_ZZZ
-//! gates normal boot and that the primary descriptor controls copy/jump is
-//! inherited from `OpenWood`'s TH-D74 analysis.
+//! resources. Captured D75 Boot Program V1.01.00 confirms that stage 0
+//! compares FINAL_ZZZ at `0x6020_0040` and uses the primary descriptor's
+//! `load_address` and `copy_length` fields for the DDR copy/jump. Stage 0
+//! does not consume CHECKBYTES, the version bytes, or the secondary descriptor;
+//! the captured FLDM loader also has no reference to CHECKBYTES.
 //!
 //! The C-struct layouts here (`firmware_image_descriptor`,
 //! `firmware_image_finalization`, and `firmware_image_version`) and the
@@ -30,29 +31,28 @@
 /// at NOR offset `0x00200040` (separate from the main-firmware
 /// segment that occupies the surrounding bytes).
 ///
-/// D74 analysis identifies this as the normal-boot validity marker. That
-/// consumer behavior remains a D75 hypothesis until the bootloader is read.
+/// Captured D75 Boot Program V1.01.00 confirms this is the stage-0 validity
+/// marker compared at `0x60200040`.
 pub(crate) const FINAL_ZZZ_D75: &[u8; 32] = b"ZZzo..(-_- ) EX-5210 2022-07-20\x00";
 
 /// V1.03 CHECKBYTES as they appear on the radio after the official updater
 /// has written its two-byte overlay at NOR offset `0x0020_0062`.
 ///
-/// The official updater writes this value as a separate overlay. Whether the
-/// D75 bootloader consumes it, and whether a custom image may safely retain
-/// the stock value, are not established.
+/// The official updater writes this value as a separate overlay. Captured D75
+/// stage 0 does not reference CHECKBYTES; captured FLDM loader stage 1 also has
+/// no code/data reference to `0x60200062` and does not validate it.
 pub(crate) const CHECKBYTES_D75_V103: [u8; 2] = [0xB0, 0x1D];
 
 /// The 64-byte finalization block at image offsets `0x40..0x80`.
 ///
 /// The official updater writes the FIRMWARE body with this whole region
 /// erased, then overlays FINAL_ZZZ at `0x40..0x60` and CHECKBYTES at
-/// `0x62..0x64`. Embedding the final bytes in the flat custom image produces
-/// the same post-update state; the host flasher still defers FINAL_ZZZ until
-/// its last segment so an interrupted write remains recoverable.
+/// `0x62..0x64`. This candidate embeds the expected final bytes for static
+/// comparison. Recovery after an interrupted custom write is unverified.
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Finalization {
-    /// `"ZZzo..(-_- ) EX-5210 2022-07-20\0"` — see [`FINAL_ZZZ_D75`].
+    /// `"ZZzo..(-_- ) EX-5210 2022-07-20\0"` (see [`FINAL_ZZZ_D75`]).
     pub(crate) final_zzz: [u8; 32],
     /// Update-complete word at offset `0x60`; erased in stock V1.03.
     pub(crate) complete_word: u16,
@@ -62,8 +62,8 @@ pub(crate) struct Finalization {
     pub(crate) reserved: [u8; 28],
 }
 
-/// Stock-shaped 32-byte name + 32-byte version fields. Their D75 runtime
-/// consumer and significance are not established.
+/// Stock-shaped 32-byte name + 32-byte version fields. Captured stage 0 does
+/// not consume them; the loader's SETUP compares version bytes at `$SA+$VS`.
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Version {
@@ -75,10 +75,10 @@ pub(crate) struct Version {
 
 /// Stock V1.03 image-descriptor layout at NOR offset `0x002000C0`.
 ///
-/// `OpenWood`'s D74 analysis says `load_address` and `copy_length` drive the
-/// early copy/jump. Applying that interpretation to D75 is a hypothesis;
-/// this type preserves every observed field rather than marking the others
-/// ignored.
+/// Captured D75 stage 0 reads only `load_address` and `copy_length`; the
+/// source is fixed at `0x60200000`, and `flash_start_addr`, `flash_limit_addr`,
+/// and `image_length` are not read by stage 0. This type preserves every
+/// observed field.
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ImageDescriptor {
@@ -86,13 +86,13 @@ pub(crate) struct ImageDescriptor {
     pub(crate) flash_start_addr: u32,
     /// Observed stock flash-limit field.
     pub(crate) flash_limit_addr: u32,
-    /// Candidate DDR load address; D74 analysis also treats it as the entry
-    /// base. For this image it is `0xC000_0000`.
+    /// DDR load address; stage 0 uses this as destination and entry base.
+    /// For this image it is `0xC000_0000`.
     pub(crate) load_address: u32,
     /// Observed stock image-length field.
     pub(crate) image_length: u32,
-    /// Candidate copy length. `make audit` proves only that the linked flat
-    /// image fits within this value; it cannot prove D75 bootloader semantics.
+    /// Copy length. Stage 0 copies this many bytes from `0x60200000` to
+    /// `load_address`; stock value is `0x300000`.
     pub(crate) copy_length: u32,
     /// Reserved (typically 0xFFFFFFFF).
     pub(crate) reserved: [u32; 3],
@@ -101,16 +101,15 @@ pub(crate) struct ImageDescriptor {
 /// Header body placed at DDR offset `0x80`: version then two descriptors.
 ///
 /// Stock D75 V1.03 carries both descriptors at offsets `0xC0` and `0xE0`.
-/// `OpenWood`'s D74 analysis labels the secondary descriptor unused, but that
-/// conclusion has not been established for the D75, so both stock-shaped
-/// descriptor slots are retained.
+/// Captured stage 0 uses only the primary descriptor; the secondary descriptor
+/// at `0xE0` has no stage 0 reference. Both stock-shaped slots are retained.
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Body {
     /// Cosmetic version metadata.
     pub(crate) version: Version,
-    /// Primary observed descriptor at offset `0xC0`; D75 copy/jump semantics
-    /// remain unconfirmed.
+    /// Primary descriptor at offset `0xC0`; stage 0 uses its `load_address`
+    /// and `copy_length` fields.
     pub(crate) descriptor_primary: ImageDescriptor,
     /// Secondary copy/jump descriptor at offset `0xE0`.
     pub(crate) descriptor_secondary: ImageDescriptor,
@@ -121,42 +120,23 @@ pub(crate) struct Body {
 const fn erased_c_string(source: &[u8]) -> [u8; 32] {
     assert!(source.len() < 32, "header metadata must leave room for NUL");
     let mut field = [0xFF; 32];
-    let mut index = 0;
-    while index < source.len() {
-        field[index] = source[index];
-        index += 1;
+    let (text, tail) = field.split_at_mut(source.len());
+    text.copy_from_slice(source);
+    if let [terminator, ..] = tail {
+        *terminator = 0;
     }
-    field[source.len()] = 0;
     field
 }
 
 // ───── Statics placed by the linker ─────────────────────────────────
 
-// SAFETY note: the two `#[unsafe(link_section = ...)]` attributes
-// below are required by Rust 2024 edition. They are not `unsafe { }`
-// blocks — they are attributes that opt into placing a static in a
-// named ELF section. The crate's `#![deny(unsafe_code)]` would
-// otherwise reject them, so each carries a reasoned allow.
-
-// NOTE: the exception vector table itself is now defined in
-// `start.rs` as the `__vector_table` symbol (8 × PC-relative `ldr pc`
-// instructions plus the 8-word literal pool that holds the handler
-// addresses, totalling 64 bytes = the full 0x00-0x40 slot the
-// stock image reserves before offset 0x40). That pattern matches OpenWood's
-// `firmware/lib/vectors.S` and is proven on D74 only.
-// We previously had a hardcoded `static VECTORS` here, but `b .`
-// loop slots aren't sufficient — exceptions need real addresses for
-// the high-vectors copy in `start.rs::_reset` to point at.
-
 /// Stock-shaped finalization block at offset `0x40`.
 ///
-/// The claim that D75 checks FINAL_ZZZ before loading is a D74-derived
-/// hypothesis, not a result from a captured D75 bootloader.
+/// Captured D75 stage 0 compares FINAL_ZZZ at `0x6020_0040`; a mismatch
+/// selects the FLDM loader.
 #[expect(
     unsafe_code,
-    reason = "Rust 2024 unsafe-attribute requirement; same justification \
-              as `VECTORS` — placing the static at the stock-observed \
-              candidate offset is what the linker layout encodes."
+    reason = "linker.ld reserves 0x40..0x80 for this packed block immediately after __vector_table."
 )]
 #[unsafe(link_section = ".firmware_header.finalization")]
 #[used]
@@ -170,16 +150,15 @@ static FINALIZATION: Finalization = Finalization {
 /// Header body at offset 0x80. Loaded address is the start of DDR
 /// (`0xC000_0000`).
 ///
-/// The fields believed copy-relevant from D74 exactly match stock D75 V1.03:
-/// candidate load at
-/// `0xC000_0000`, copy the complete 3 MiB main-firmware slot. Bytes past
-/// the small custom payload are never executed or read by the dumper.
+/// Stage 0 reads `load_address=0xC000_0000` and `copy_length=0x300000` from
+/// the primary descriptor, copies `0x300000` bytes from `0x60200000` to DDR,
+/// and branches there. The copy extends beyond the linked payload.
 ///
-/// `make audit` enforces static size and byte parity only. It does not prove
-/// that the D75 bootloader accepts or interprets either descriptor this way.
+/// `make audit` enforces static size and byte parity only; custom-payload
+/// acceptance still needs hardware qualification.
 #[expect(
     unsafe_code,
-    reason = "Rust 2024 unsafe-attribute requirement; see `VECTORS`."
+    reason = "linker.ld places the packed metadata and descriptors at 0x80..0x100 before padding."
 )]
 #[unsafe(link_section = ".firmware_header.body")]
 #[used]

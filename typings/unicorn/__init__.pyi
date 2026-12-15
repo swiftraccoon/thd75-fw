@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 # Type stubs for the subset of the Unicorn CPU emulator the overlay auditor uses.
 #
 # Only the class, constants, and submodule imported by

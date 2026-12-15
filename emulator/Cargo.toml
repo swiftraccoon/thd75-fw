@@ -1,0 +1,67 @@
+[workspace]
+members = ["thd75-emu", "thd75-emu-cli", "thd75-emu-gui"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+sha2 = "0.11"
+unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_arm"] }
+thd75-emu = { path = "thd75-emu" }
+
+[workspace.lints.rust]
+elided_lifetimes_in_paths = "deny"
+let_underscore_drop = "deny"
+missing_debug_implementations = "deny"
+missing_docs = "deny"
+non_ascii_idents = "deny"
+single_use_lifetimes = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+unreachable_pub = "deny"
+unsafe_code = "forbid"
+unused_crate_dependencies = "deny"
+unused_import_braces = "deny"
+unused_qualifications = "deny"
+unused_results = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+expect_used = "deny"
+indexing_slicing = "deny"
+missing_assert_message = "deny"
+missing_const_for_fn = "deny"
+nursery = { level = "deny", priority = -1 }
+panic = "deny"
+pedantic = { level = "deny", priority = -1 }
+restriction = { level = "allow", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
+# Use narrow, reasoned expectations that expire when a diagnostic disappears.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+format_push_string = "deny"
+infinite_loop = "deny"
+mem_forget = "deny"
+module_name_repetitions = "allow"
+multiple_crate_versions = "allow"
+todo = "deny"
+unimplemented = "deny"
+# Keep pub(crate) explicit for helpers shared across private modules.
+redundant_pub_crate = "allow"
+
+[workspace.lints.rustdoc]
+bare_urls = "deny"
+broken_intra_doc_links = "deny"
+invalid_codeblock_attributes = "deny"
+missing_crate_level_docs = "deny"
+private_intra_doc_links = "deny"
+unescaped_backticks = "deny"

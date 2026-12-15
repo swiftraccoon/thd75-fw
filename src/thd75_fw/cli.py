@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Command-line entry points for TH-D75 firmware tools."""
 
 from __future__ import annotations
@@ -16,10 +19,11 @@ import serial
 from serial.tools import list_ports as _serial_list_ports
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Collection, Iterable, Sequence
 
 from . import (
     __version__,
+    _layout,
     file_cipher,
     flash,
     flash_ui,
@@ -431,9 +435,10 @@ def main_extract() -> None:
     """Extract firmware sections from a TH-D75 updater .exe."""
     parser = argparse.ArgumentParser(
         prog="thd75-extract",
-        description="Extract firmware sections from the TH-D75 updater .exe.",
+        description="Extract firmware sections or inspect the TH-D75 updater offline.",
         epilog=(
-            "Example:\n"
+            "Examples:\n"
+            "  thd75-extract TH-D75_V103_e.exe --layout\n"
             "  thd75-extract TH-D75_V103_e.exe ./extracted/\n"
             "  thd75-extract TH-D75_V103_e.exe ./firmware-only/ "
             "--section FIRMWARE\n\n"
@@ -447,20 +452,28 @@ def main_extract() -> None:
     _ = parser.add_argument(
         "input",
         type=Path,
+        nargs="?",
         help="Path to the TH-D75 updater .exe to extract from",
     )
     _ = parser.add_argument(
         "output",
         type=Path,
-        help="Output directory for extracted .bin files",
+        nargs="?",
+        help="Output directory for extracted .bin files (omit with --layout)",
+    )
+    _ = parser.add_argument(
+        "--layout",
+        action="store_true",
+        help="Report all section sizes and overlaps without writing files",
     )
     _ = parser.add_argument(
         "--verify",
         type=Path,
         metavar="DIR",
         help=(
-            "Verify extracted files byte-for-byte against a reference directory; "
-            "with --section, verify only that section's standard filename"
+            "Compare this run's outputs byte-for-byte with .bin files in a "
+            "separate reference directory. With --section, compare only "
+            "that section's standard filename"
         ),
     )
     _ = parser.add_argument(
@@ -483,6 +496,27 @@ def main_extract() -> None:
     args = parser.parse_args()
 
     try:
+        if args.layout:
+            if any(
+                value is not None for value in (args.output, args.verify, args.section)
+            ):
+                parser.error(
+                    "--layout cannot be used with an output directory, --verify or --section"
+                )
+            if args.resource is not None:
+                text = args.resource.read_text(encoding="utf-8")
+            elif args.input is not None:
+                text = resource.load(args.input)
+            else:
+                parser.error("--layout requires an updater or --resource FILE")
+            print(
+                _layout.render_layout(
+                    text, stock_sha256=_OFFICIAL_V103_PLAINTEXT_KEX_SHA256
+                )
+            )
+            return
+        if args.input is None or args.output is None:
+            parser.error("extraction requires both an input and an output directory")
         _run_extract(
             args.input,
             args.output,
@@ -623,17 +657,70 @@ def _parse_extract_blocks(
     )
 
 
-def _write_extracted_sections(
-    sections: dict[FlashAddress, bytes], output_dir: Path
-) -> None:
-    """Write each section to its standard filename in definition order."""
-    _log(f"\n[3/3] Saving {len(sections)} sections to {output_dir}/")
-    output_dir.mkdir(parents=True, exist_ok=True)
-
+def _extraction_outputs(sections: dict[FlashAddress, bytes]) -> dict[str, bytes]:
+    """Plan this run's filenames in definition order before writing any files."""
+    outputs: dict[str, bytes] = {}
     for addr in _sort_sections_by_definition_order(sections.keys()):
-        data: bytes = sections[addr]
         info = lookup_by_address(addr)
         filename: str = info.filename if info else f"UNKNOWN_0x{addr:08X}.bin"
+        outputs[filename] = sections[addr]
+    return outputs
+
+
+def _verification_files(
+    output_dir: Path,
+    filenames: Collection[str],
+    reference_dir: Path,
+    selected_filename: str | None,
+) -> list[Path]:
+    """Protect every reference before selecting the files to compare.
+
+    An output can link to a reference under a different name, even one
+    excluded from comparison by ``--section``. A dangling reference link
+    must fail before extraction can create its target and match itself.
+    """
+    if not reference_dir.is_dir():
+        _die(
+            f"Verification: FAIL (REFERENCE DIRECTORY MISSING: {reference_dir})", code=1
+        )
+    # mkdir(parents=True) could make a previously missing "new/../" prefix
+    # traversable. Resolve it now so the alias check sees the final directory.
+    output_dir = output_dir.resolve()
+    if _names_same_file(output_dir, reference_dir):
+        _die("--verify requires separate output and reference directories")
+
+    entries = sorted(reference_dir.iterdir())
+    destinations: list[Path] = []
+    for filename in filenames:
+        destination = output_dir / filename
+        if destination.is_symlink() and not destination.exists():
+            _die(f"--verify refuses a dangling output link: {destination}")
+        if any(_names_same_file(destination, ref) for ref in entries):
+            _die(f"--verify refuses to overwrite a reference file: {destination}")
+        if any(_names_same_file(destination, prior) for prior in destinations):
+            _die(f"--verify requires distinct output files: {destination}")
+        destinations.append(destination)
+
+    references = (
+        [reference_dir / selected_filename]
+        if selected_filename is not None
+        else [path for path in entries if path.match("*.bin")]
+    )
+    if not references:
+        _die(
+            "Verification: FAIL (NO REFERENCE FILES: no *.bin files to compare)", code=1
+        )
+    for reference in references:
+        if not reference.is_file():
+            _die(f"Verification: FAIL ({reference.name}: REFERENCE MISSING)", code=1)
+    return references
+
+
+def _write_extracted_sections(outputs: dict[str, bytes], output_dir: Path) -> None:
+    """Write the planned section files in definition order."""
+    _log(f"\n[3/3] Saving {len(outputs)} sections to {output_dir}/")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for filename, data in outputs.items():
         _ = (output_dir / filename).write_bytes(data)
         preview: str = " ".join(f"{b:02X}" for b in data[:8])
         _log(f"  {filename}: {len(data):>10,} bytes  [{preview}...]")
@@ -690,14 +777,17 @@ def _run_extract(
         msg = f"requested section {section_name} is not present"
         raise ValueError(msg)
 
-    _write_extracted_sections(sections, output_dir)
+    outputs = _extraction_outputs(sections)
+    references = (
+        _verification_files(output_dir, outputs.keys(), verify_dir, selected_filename)
+        if verify_dir is not None
+        else None
+    )
+    _write_extracted_sections(outputs, output_dir)
 
-    if verify_dir is not None:
-        verify_passed: bool = _verify(
-            output_dir,
-            verify_dir,
-            selected_filename=selected_filename,
-        )
+    if references is not None:
+        _log(f"\nVerifying against: {verify_dir}")
+        verify_passed = _verify(output_dir, outputs.keys(), references)
         _log(f"\nVerification: {'PASS' if verify_passed else 'FAIL'}")
         if not verify_passed:
             sys.exit(1)
@@ -764,37 +854,14 @@ def _extract_flash_address(
 
 def _verify(
     output_dir: Path,
-    reference_dir: Path,
-    *,
-    selected_filename: str | None = None,
+    written: Collection[str],
+    reference_files: Sequence[Path],
 ) -> bool:
-    """Compare extracted files byte-for-byte against a reference.
-
-    Verification fails when there is nothing to compare: a missing reference
-    directory, or a full extraction whose reference directory holds no
-    ``*.bin`` files.
-    """
-    _log(f"\nVerifying against: {reference_dir}")
-    if not reference_dir.is_dir():
-        _log("  REFERENCE DIRECTORY MISSING")
-        return False
+    """Read back this run's outputs and compare the preflighted references."""
     all_match: bool = True
-
-    reference_files = (
-        [reference_dir / selected_filename]
-        if selected_filename is not None
-        else sorted(reference_dir.glob("*.bin"))
-    )
-    if not reference_files:
-        _log("  NO REFERENCE FILES: no *.bin files to compare")
-        return False
     for ref_file in reference_files:
-        if not ref_file.is_file():
-            _log(f"  {ref_file.name}: REFERENCE MISSING")
-            all_match = False
-            continue
         out_file: Path = output_dir / ref_file.name
-        if not out_file.exists():
+        if ref_file.name not in written or not out_file.is_file():
             _log(f"  {ref_file.name}: MISSING")
             all_match = False
             continue
@@ -842,7 +909,7 @@ def main_serial_cipher() -> None:
         epilog=(
             "Examples:\n"
             "  thd75-serial-cipher decrypt packet.bin -o plain.bin\n"
-            "  thd75-serial-cipher encrypt plain.bin -o packet.bin\n"
+            "  thd75-serial-cipher encrypt plain.bin -o roundtrip.bin\n"
             "  thd75-serial-cipher selftest\n\n"
             "Other tools in this package: thd75-extract, thd75-extract-voice, "
             "thd75-extract-images, thd75-list-patches, thd75-patch, thd75-repack."

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Evidence capture for a real flash: config banner, wire trace, build identity.
 
 Every past hardware attempt recorded only the image, the port and the
@@ -282,8 +285,10 @@ class FlashConfig:
             ("ack_policy", ack_policy),
             (
                 "reply_timeouts",
-                f"base {self.base_reply_timeout_seconds:g}s; "
-                "SETUP/VERIFY add $CT; BEGIN adds $ET per response",
+                (
+                    f"base {self.base_reply_timeout_seconds:g}s; "
+                    "SETUP/VERIFY add $CT; BEGIN adds $ET per response"
+                ),
             ),
             ("chunk_size", f"{self.chunk_size} bytes per SEND_CHUNK"),
             ("segment_policy", segment_policy),
@@ -293,8 +298,10 @@ class FlashConfig:
             ("qualification_target", self.qualification_target or "off"),
             (
                 "completion",
-                f"0x{self.complete_update_value:X} as LE u"
-                f"{self.complete_update_width * 8} ({completion_bytes.hex(' ')})",
+                (
+                    f"0x{self.complete_update_value:X} as LE u"
+                    f"{self.complete_update_width * 8} ({completion_bytes.hex(' ')})"
+                ),
             ),
             (
                 "plan",

@@ -1,63 +1,36 @@
-//! Reset entry, exception-vector table, and CPU init — structurally based on
-//! `OpenWood`'s working TH-D74 firmware-payload library.
+//! ARM9 reset entry and exception vectors for the TH-D75.
 //!
-//! The first TH-D75 attempt went dark and did not enumerate USB. There is no
-//! trace proving whether the image booted, faulted, or was rejected, so this
-//! module must not present an unclocked-UART data abort as the diagnosis.
-//! The banked stacks and explicit vector handlers remove one class of early
-//! fault ambiguity, but they do not validate the D75 boot contract or provide
-//! a USB transport.
+//! Captured stage 0 transfers control to the reset slot of `__vector_table`
+//! at the start of the loaded image. That slot loads the address of `_reset`.
+//! The following sequence adapts the TH-D74 startup in `OpenWood`
+//! (`firmware/lib/startup.S`, `cpu.c` and `vectors.S`).
 //!
-//! `OpenWood`'s ARM9 init pattern (also in `openwood/firmware/lib/
-//! {startup.S, cpu.c, vectors.S}`) is a D74-proven reference and the current
-//! D75 candidate minimum, not proof of the uncaptured D75 entry contract:
+//! 1. Reserve 1 KiB below `__stack_top` for each of five exception modes.
+//! 2. Enter privileged System mode with the remaining stack and IRQ/FIQ masked.
+//! 3. Clear the linker-defined `.bss` range before using Rust statics.
+//! 4. Copy the 64-byte vector table to local RAM at `0xFFFF_0000`.
+//! 5. Select high vectors and disable the MMU and both caches.
+//! 6. Call `kmain`, which never returns.
 //!
-//! 1. Initialize the banked SP for every exception mode so an early
-//!    exception has a valid stack to push CPSR onto.
-//! 2. Switch to SYSTEM mode (unprivileged-equivalent with full
-//!    privileges) and keep IRQ/FIQ masked until firmware explicitly
-//!    enables them.
-//! 3. Zero `.bss` so Rust statics start from a defined value.
-//! 4. Copy our vector table into `LOCAL_RAM` at `0xFFFF_0000` before
-//!    selecting high vectors.
-//! 5. Set the CP15 high-exception-vector bit and clear MMU/D-cache/
-//!    I-cache. High vectors then resolve to the table copied in step 4.
-//! 6. Branch to Rust `kmain`.
-//!
-//! Symbols this file defines:
-//! * `_reset` — the full reset entry described above.
-//! * `__vector_table` — the 8-vector ARM exception table.
-//! * `_undef_loop` / `_swi_loop` / `_pabt_loop` / `_dabt_loop` /
-//!   `_resv_loop` / `_irq_loop` / `_fiq_loop` — placeholder
-//!   exception handlers (infinite loops). Replace with real handlers
-//!   once the dumper does something interesting on faults.
+//! The first TH-D75 attempt produced no USB enumeration. No trace establishes
+//! whether control reached this code. The vector loops provide distinct
+//! addresses for inspecting a fault if a debugger is available.
 
+// Rust ignores lint attributes on the macro invocation. Keep this module
+// limited to the startup assembly so the exception has the same scope.
 #![expect(
     unsafe_code,
-    reason = "Current Rust nightly treats `global_asm!` as subject to \
-              the `unsafe_code` lint even though no `unsafe { ... }` \
-              block is syntactically present. The asm body is small \
-              and audited — see module-level docs for the boot-init \
-              steps and the openwood reference."
+    reason = "ARM startup assembly initializes banked stacks and clears the linker-defined BSS before entering Rust."
 )]
-
-// ─── ARM9 CPSR mode constants (mirror openwood/firmware/lib/cpu.h) ─────
-//
-// The `set_mode_stack` macro switches CPSR to the named mode (with
-// IRQ+FIQ masked), assigns the banked SP from r0, then reserves
-// 1 KiB of stack space for the next mode below it. After all five
-// banked modes are initialized, the residual r0 is the SP for
-// SYSTEM mode (the mode firmware runs in).
-
 core::arch::global_asm!(
     r#"
     .section .firmware_header.vectors, "ax"
     .arm
 
-    /* Under the D74-derived candidate contract, the bootloader jumps to
-       offset 0 of the loaded image, making this the reset-vector slot.
-       Explicit labels make the literal-pool placement deterministic and
-       match OpenWood's D74 vectors.S. D75 behavior is unconfirmed. */
+    /* Captured D75 stage 0 copies the image to DDR and branches to
+       load_address, which is offset 0 of the loaded image; this is the
+       reset-vector slot. Explicit labels make the literal-pool placement
+       deterministic and match OpenWood's D74 vectors.S. */
     .global __vector_table
     .type __vector_table, %object
 __vector_table:
@@ -85,11 +58,8 @@ fiq_handler:                    .word _fiq_loop
     .global _reset
 
 _reset:
-    /* Stack pointer values come from the linker. We reserve
-       1 KiB for each ARM exception mode's banked SP, walking r0
-       downward as we go. ARM9_EXCEPTION_STACK_SIZE = 0x400.
-       After the five banked modes are set, r0 still points to the
-       SYSTEM-mode stack base. */
+    /* Each banked stack grows down by up to 0x400 bytes. The final
+       value of r0 becomes the initial System mode stack pointer. */
     ldr     r0, =__stack_top
 
     /* UNDEFINED mode (CPSR.M = 0x1B), interrupts masked. */
@@ -158,12 +128,7 @@ _reset:
 
 3:  b       3b
 
-    /* ─── Exception handlers (placeholders) ──────────────────────
-       Spin forever on any exception. The exception kind is
-       discoverable post-mortem by reading the PC in the saved
-       CPSR-banked LR — but for now the goal is "don't silently
-       jump to random memory." Replace with real handlers once the
-       dumper has UART output and can log faults. */
+    /* Each exception spins at a distinct address so the PC identifies it. */
     .global _undef_loop
     .global _swi_loop
     .global _pabt_loop

@@ -1,14 +1,8 @@
 //! Constants for the Texas Instruments OMAP-L138 SoC (ARM926EJ-S core).
 //!
-//! Addresses and bit positions verified against the TI OMAP-L138
-//! Technical Reference Manual (SPRUH77). Only the peripherals the
-//! dumper actually touches (NOR flash window, UART0/1/2) are declared
-//! here — adding others is straightforward and welcome.
-//!
-//! All constants in this module are plain integer literals; no
-//! `unsafe` code is involved (the addresses become MMIO handles only
-//! when wrapped in the private `Reg32` type). `#![forbid(unsafe_code)]`
-//! makes the "constants only" invariant unforgeable.
+//! Addresses and bit positions for the EMIFA NOR window and UARTs come
+//! from the TI OMAP-L138 Technical Reference Manual (SPRUH77). Callers
+//! use these constants with the private `Reg32` type for volatile I/O.
 
 #![forbid(unsafe_code)]
 
@@ -72,7 +66,7 @@ pub mod uart_offsets {
     pub const MSR: usize = 0x18;
     /// Scratch Register.
     pub const SCR: usize = 0x1C;
-    /// Mode Definition Register (TI extension — IrDA/CIR/UART selector).
+    /// Mode Definition Register selects IrDA, CIR or UART mode.
     pub const MDR: usize = 0x20;
     /// Power & Emulation Management (TI extension). The UART will not
     /// transmit unless `UTRST` and `URRST` are both set here.
@@ -94,11 +88,10 @@ pub mod lcr_bits {
 
 /// LSR (Line Status Register) bit definitions.
 pub mod lsr_bits {
-    /// Transmit Holding Register Empty — set when the THR is ready for
-    /// another byte. The dumper polls this before each write.
+    /// The transmit holding register can accept another byte.
+    /// The dumper polls this before each write.
     pub const THRE: u32 = 1 << 5;
-    /// Transmit Empty — set when both THR and the shift register are
-    /// empty (i.e. nothing is being shifted out).
+    /// Both the transmit holding register and shift register are empty.
     pub const TEMT: u32 = 1 << 6;
 }
 
@@ -114,13 +107,11 @@ pub mod fcr_bits {
 
 /// PWREMU_MGMT (Power & Emulation Management) bit definitions.
 pub mod pwremu_bits {
-    /// UART Transmitter Reset — write 1 to take the TX out of reset.
+    /// Write 1 to release the transmitter from reset.
     pub const UTRST: u32 = 1 << 14;
-    /// UART Receiver Reset — write 1 to take the RX out of reset.
+    /// Write 1 to release the receiver from reset.
     pub const URRST: u32 = 1 << 13;
-    /// Free-running on emulation halt — leave the UART running when
-    /// the emulator stops the core (set on safety grounds; harmless
-    /// when no emulator is connected).
+    /// Leave the UART running when a debugger halts the core.
     pub const FREE: u32 = 1 << 0;
 }
 

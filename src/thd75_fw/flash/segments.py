@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Per-segment descriptor for the 0x40 SETUP_SEGMENT verb.
 
 Maps the ``$``-tagged fields a .KEX file encodes (KEX format from
@@ -24,9 +27,9 @@ if TYPE_CHECKING:
     from thd75_fw.kex import KexBlock
 
 
-#: First NOR offset written by the stock D75 V1.03 updater. The two MiB
-#: below it is the bootloader-capture target; its internal partitioning and
-#: the exact D75 recovery consumers remain uncaptured.
+#: First NOR offset written by the stock D75 V1.03 updater. The protected
+#: first 2 MiB contain the Boot Program and FLDM loader identified in the
+#: D75 low-NOR capture.
 MAIN_FIRMWARE_REGION_START: int = 0x0020_0000
 
 #: CPU-visible base of the 256-Mbit NOR mapped through EMIFA CS2. Stock V1.03
@@ -39,16 +42,14 @@ NOR_CPU_WINDOW_END: int = 0x6200_0000
 NOR_RELATIVE_WINDOW_END: int = NOR_CPU_WINDOW_END - NOR_CPU_WINDOW_START
 
 #: First NOR offset after the exact stock V1.03 main `$EL == $CL == 0x280000`
-#: envelope. We intentionally do not expand raw writes to the larger linker
-#: window that older project notes assumed.
+#: envelope. The larger stage-0 copy length does not extend the write range.
 MAIN_FIRMWARE_REGION_END: int = MAIN_FIRMWARE_REGION_START + 0x0028_0000
 
 #: Byte offset within a main-firmware image where the 32-byte
 #: ``FINAL_ZZZ`` marker lives. It is confirmed that the official D75
 #: updater writes these bytes at this address in its final segment.
-#: OpenWood's D74 analysis identifies the marker as the normal-boot
-#: validity gate; that consumer behavior is not yet confirmed from a
-#: captured D75 bootloader.
+#: D75 Boot Program V1.01.00 compares the complete marker as one condition
+#: for normal startup.
 ZZZ_MARKER_OFFSET: int = 0x40
 
 #: Length of the FINAL_ZZZ marker (matches the
@@ -68,8 +69,8 @@ FINALIZATION_OFFSET: int = 0x40
 FINALIZATION_LENGTH: int = 0x40
 
 #: Smallest nonzero ``$EL``/``$CL`` quantum observed in every stock D75
-#: V1.03 segment. This is updater-resource evidence, not a claim that the
-#: uncaptured loader exposes this as a general sector-size API.
+#: V1.03 segment. This observation alone does not establish a general
+#: sector-size API in the FLDM loader.
 D75_V103_ERASE_ALIGNMENT: int = 0x0002_0000
 
 #: Exact ``$EL == $CL`` envelope of the official D75 V1.03 main-firmware
@@ -142,7 +143,7 @@ def d75_v103_raw_erase_span(data_length: int) -> int:
 
 
 class BootloaderRegionError(ValueError):
-    """Raised when a flash write would touch protected, uncaptured low NOR.
+    """Raised when a flash span overlaps protected low NOR or leaves its allowed range.
 
     The CLI translates this into an unconditional refusal. Full
     :class:`~thd75_fw.flash.session.FlashSession` plans independently apply
@@ -155,12 +156,11 @@ class BootloaderRegionError(ValueError):
 def validate_non_bootloader_nor_region(flash_start_addr: int, length: int) -> None:
     """Reject an erase/program span that can touch low NOR or leave the NOR.
 
-    The official V1.03 package legitimately updates several regions above the
-    main image, so this session-level guard admits the complete 32-MiB NOR
-    window in either vendor CPU-visible form (``0x60xxxxxx``) or legacy
-    NOR-relative form. The uncaptured first two MiB remain unconditionally
-    excluded. ``length`` must cover the larger of a descriptor's data and erase
-    spans when this helper is used for a SETUP plan.
+    The official V1.03 package updates several regions above the main image.
+    This session-level guard accepts CPU-visible and NOR-relative addresses
+    in the 32 MiB NOR window and always excludes its first 2 MiB. For a SETUP
+    plan, ``length`` must cover the larger of the descriptor's data and erase
+    spans.
     """
     if length <= 0:
         msg = f"NOR erase/program span must be nonzero, got {length} bytes"
@@ -181,7 +181,7 @@ def validate_non_bootloader_nor_region(flash_start_addr: int, length: int) -> No
     if relative_start < MAIN_FIRMWARE_REGION_START:
         msg = (
             f"NOR span 0x{relative_start:08X}..0x{relative_end:08X} overlaps "
-            "the uncaptured low-NOR region; erase/program operations below "
+            "the protected low-NOR region. Erase/program operations below "
             f"0x{MAIN_FIRMWARE_REGION_START:08X} are forbidden"
         )
         raise BootloaderRegionError(msg)
@@ -198,7 +198,7 @@ def validate_main_firmware_region(flash_start_addr: int, length: int) -> None:
 
     Raises ``BootloaderRegionError`` if the write would either start
     below :data:`MAIN_FIRMWARE_REGION_START` (overlapping the
-    uncaptured low-NOR region) or extend past
+    protected low-NOR region) or extend past
     :data:`MAIN_FIRMWARE_REGION_END` (spilling out of the slot).
 
     This is intentionally separate from
@@ -213,9 +213,8 @@ def validate_main_firmware_region(flash_start_addr: int, length: int) -> None:
         msg = (
             f"flash_start_addr 0x{flash_start_addr:08X} is below the "
             f"main-firmware region (starts at 0x{MAIN_FIRMWARE_REGION_START:08X}). "
-            "Writing here would overlap the uncaptured low-NOR region. "
-            "Raw writes to that region are outside this "
-            "project's USB-C/Bluetooth-only scope."
+            "Writing here would overlap the protected low-NOR region "
+            "containing the Boot Program and FLDM loader."
         )
         raise BootloaderRegionError(msg)
     end = flash_start_addr + length
@@ -570,8 +569,8 @@ class SegmentDescriptor:
         The ``expected_before_checksum`` and ``expected_after_checksum``
         fields are set to the same value, matching the stock V1.03 overlay
         pattern. ``$CL = 0`` proves only that the official *host* skips the
-        later VERIFY verb; the uncaptured target-side SETUP handler may still
-        inspect these descriptor fields, so audited callers preserve the exact
+        later VERIFY verb. It does not establish how the FLDM loader uses
+        these fields during SETUP, so audited callers preserve the exact
         stock values.
 
         ``target_type_mask`` defaults to
@@ -583,8 +582,7 @@ class SegmentDescriptor:
         length = len(image)
         # See module-level NOTE above re: $CL=0 / $CB=$CA pattern. The
         # firmware_checksum supplies a deterministic generic default. The
-        # audited raw plan passes the exact stock V1.03 overlay values because
-        # target-side SETUP treatment of these fields remains uncaptured.
+        # audited raw plan preserves the exact stock V1.03 overlay values.
         csum = firmware_checksum(image) if setup_checksum is None else setup_checksum
         return cls(
             flash_start_addr=flash_start_addr,
@@ -626,10 +624,9 @@ def split_for_safe_zzz_flash(
     two CHECKBYTES at ``0x62``, then write the 32-byte FINAL_ZZZ marker at
     ``0x40`` last. The overlay descriptors retain the stock V1.03 values.
 
-    D74 analysis says deferring FINAL_ZZZ keeps an interrupted image invalid
-    and routes back to FLDM. The same consumer behavior remains a D75
-    hypothesis, but matching the D75 vendor's exact ordering is the least
-    speculative raw-image plan available.
+    D75 Boot Program V1.01.00 checks FINAL_ZZZ as one condition for normal
+    startup. The marker comparison alone cannot establish that a particular
+    image will boot or that every interrupted write is recoverable.
 
     The input must carry the exact stock-shaped finalization block used by
     the audited dumper. Arbitrary or already-erased finalization bytes are

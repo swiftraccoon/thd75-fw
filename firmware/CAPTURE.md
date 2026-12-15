@@ -97,8 +97,10 @@ The experimental service-9R route starts with untouched stock. Before considerin
 its modified-main handler, complete the stock USB-C baseline, fixed SETUP
 positive controls, and the exact mismatch/repeat control in a separately
 power-cycled session with expected result `(1,0)`. Retain a verified stock
-restore artifact. See [qualification](../docs/FLASHING.md#qualification) for
-the flasher-side controls.
+restore artifact. Each SETUP calibration session advances loader state.
+Disconnect USB and fully power-cycle after every exit, including failures.
+The separate [stock qualification](../docs/FLASHING.md#qualification)
+procedure rewrites data and cannot substitute for these controls.
 
 The baseline additionally requires official stock V1.03 to have been freshly
 restored and power-cycled, with no modified main firmware written since. `FV`
@@ -143,6 +145,17 @@ cycle, and two matching passes produced a 2,097,152-byte image with SHA-256
 
 The captured D75 code establishes the Boot Program slot at NOR offsets
 `0x000000..0x01FFFF` (128 KiB) and the FLDM loader slot at
-`0x020000..0x05FFFF` (256 KiB). Exact boot validation, copy length, and entry
-semantics remain unresolved. The evidence ledger and raw hardware-session
-artifacts are retained outside this repository.
+`0x020000..0x05FFFF` (256 KiB). Captured Boot Program V1.01.00 resolves the
+stage-0 validity gate (exact FINAL_ZZZ; USB1 `0x1E26048` bit0 required, while
+`0x1E26020` bit7 bypasses the I2C probe compare), descriptor use
+(`0xC8` destination/entry and `0xD0` copy length), the `0x300000`-byte main
+copy, and the fixed `0x40000`-byte FLDM copy. The 2026-12-13 hardware session
+measured the installed bytes through SETUP equality replies: FINAL_ZZZ at NOR
+`0x60200040` (`5a5a...323000`, reply `00`), CHECKBYTES at `0x60200062`
+(`b01d`, reply `00`), USB1 `0x1E26048` byte0 `0x1D` (bit0 = 1), USB1
+`0x1E26020` byte0 `0xC1` (bit7 = 1) and byte3 `0x09`, and descriptor `+C8`
+`000000C0` / `+D0` `00003000` (both reply `00`); the post-boot inputs satisfy
+the static gate, but the gate-time verdict is not proven because the session
+ran in FLDM programming mode. Custom payload acceptance and the raw I2C0 probe
+response remain open. The evidence
+ledger and raw hardware-session artifacts are retained outside this repository.

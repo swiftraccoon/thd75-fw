@@ -19,9 +19,11 @@ procedures, see [flashing and recovery](FLASHING.md).
 10. [Voice prompt database (DATA_0160)](#voice-prompt-database-data_0160)
 11. [Image database (IMAGE_DATA)](#image-database-image_data)
 12. [Display palettes and the colour scheme](#display-palettes-and-the-colour-scheme)
-13. [Font data (FONT_DATA)](#font-data-font_data--not-yet-documented)
-14. [DSP firmware (DATA_00E0)](#dsp-firmware-data_00e0--out-of-scope)
-15. [References and prior work](#references-and-prior-work)
+13. [Font data (FONT_DATA)](#font-data-font_data)
+14. [Menu descriptors and PF button assignments](#menu-descriptors-and-pf-button-assignments)
+15. [RTOS task descriptors and queues](#rtos-task-descriptors-and-queues)
+16. [DSP firmware (DATA_00E0)](#dsp-firmware-data_00e0)
+17. [References and prior work](#references-and-prior-work)
 
 ---
 
@@ -65,8 +67,8 @@ rolling_key  = (rolling_key + step) & 0xFF
 ### Defaults
 
 ```python
-key  = 39   # initial rolling-key value
-step = 39   # advance per byte
+key = 39  # initial rolling-key value
+step = 39  # advance per byte
 ```
 
 ### Line types
@@ -292,21 +294,105 @@ the FIRMWARE section's flat image, which starts at offset 0 within
 the `FIRMWARE_0x00200000.bin` file (i.e. flash offset `0x00200000`
 maps to flat-image offset `0`).
 
-| Section | Flash address | Size (V1.03) | Purpose |
+| Section | NOR offset | Extracted size (V1.03) | Purpose |
 |---------|---------------|--------------|---------|
-| `FIRMWARE` | `0x00200000` | 2.5 MB | ARM926EJ-S main runtime image and embedded data |
-| `IMAGE_DATA` | `0x00600000` | 384 KB | 862 PNG images (UI, APRS symbols, splash) |
-| `DATA_00E0` | `0x00E00000` | 1.0 MB | TI C674x AMBE2+ DSP firmware (proprietary, not parsed) |
-| `FONT_DATA` | `0x01500000` | 768 KB | Shift-JIS bitmap fonts (16x16 and 24x24, 1-bit mono) |
-| `DATA_0160` | `0x01600000` | 10.0 MB | Voice prompt database (749 prompts, 8-bit signed PCM at 8 kHz) |
-| `CHECKBYTES` | `0x00200062` | 2 bytes | Stock V1.03 overlay bytes `B0 1D`; D75 early-boot meaning unconfirmed |
-| `FINAL_ZZZ` | `0x00200040` | 32 bytes | Stock 32-byte overlay written last; D75 early-boot meaning unconfirmed |
+| `FIRMWARE` | `0x00200000` | 2.5 MiB | ARM926EJ-S main runtime image and embedded data |
+| `IMAGE_DATA` | `0x00600000` | 384 KiB | 862 PNG images (UI, APRS symbols, splash) |
+| `DATA_00E0` | `0x00E00000` | 1 MiB | TI C674x DSP image, copied by ARM task 15 |
+| `FONT_DATA` | `0x01500000` | 768 KiB | Shift-JIS bitmap fonts (16x16 and 24x24, 1-bit mono) |
+| `DATA_0160` | `0x01600000` | 10 MiB | Voice prompt database (749 prompts, 8-bit signed PCM at 8 kHz) |
+| `CHECKBYTES` | `0x00200062` | 2 bytes | Stock V1.03 overlay bytes `B0 1D`; stage 0 Boot Program does not consume it and the captured FLDM loader has no reference to it |
+| `FINAL_ZZZ` | `0x00200040` | 32 bytes | Stock 32-byte overlay written last; stage 0 validity gate consumes the exact bytes |
 
 `CHECKBYTES` and `FINAL_ZZZ` overlap with `FIRMWARE` (both fall within
 `0x00200040..0x0020007F`) and are patched into that range after the main
 FIRMWARE write. The official resource proves the byte values, destinations,
-and write order. Assigning either overlay a boot-integrity or validity-gate
-role would import D74 behavior that has not been confirmed on D75.
+and write order. In the captured D75 Boot Program V1.01.00, stage 0
+compares 32 bytes at `0x60200040` with the stock `FINAL_ZZZ` marker.
+A mismatch selects the FLDM loader. A matching marker alone cannot select
+the main image. USB1 bit 0 at `0x01E26048` must be set. In addition, either
+bit 7 at `0x01E26020` must be set or the I2C probe must return a value
+other than 1. A DDR memory test at `boot_init` precedes the gate; failure prints
+`INIT ERROR` and loops. Stage 0 ignores the metadata/name block at `0x80` and
+the version string at `0xA0`. The FLDM loader compares the marker and, on a
+match, reads the version string at `0xA0` for its display.
+
+Three adjacent fields serve different purposes.
+
+| Main image offset | Field | Evidence from the captured code |
+| --- | --- | --- |
+| `0x40–0x5F` | `FINAL_ZZZ` | Stage 0 checks all 32 bytes. This is the last overlay sent by the host. |
+| `0x60–0x61` | Completion word | After main image setup, the loader's `COMPLETE_UPDATE` handler queues `FF FF` here. |
+| `0x62–0x63` | `CHECKBYTES` | The host supplies `B0 1D` as an overlay. Neither stage 0 nor the captured loader refers directly to this address. |
+
+The host sees an acknowledgment for `COMPLETE_UPDATE`. The loader queues
+data packet `0x4000D1` for `0x60200060` through endpoint 4; the firmware
+channel 17 consumer maps `0x4000D1` to NOR erase and `0x4000C1` to program,
+with queued-packet consumption still open. The trace alone cannot establish
+the final NOR contents or when programming finished. Preserve both stock
+overlays and their original order.
+
+### File, transfer and runtime sizes
+
+The [offline layout report](USAGE.md#inspect-the-layout-without-extracting-files)
+measures the file the extractor would produce and separately reads the updater's
+declared transfer (`$DL`), erase (`$EL`) and checksum (`$CL`) lengths.
+Stock V1.03 has two transfers that are 32 KiB shorter than the extracted files.
+
+| Section | File | Transfer | Erase | Checksum |
+| --- | ---: | ---: | ---: | ---: |
+| FIRMWARE | 2,560 KiB | 2,560 KiB | 2,560 KiB | 2,560 KiB |
+| IMAGE_DATA | 384 KiB | 352 KiB | 384 KiB | 384 KiB |
+| FONT_DATA | 768 KiB | 736 KiB | 768 KiB | 768 KiB |
+
+The runtime copy has a separate length. IMAGE_DATA's runtime copy is `0x57400`
+(357,376 B), read from source word index 8 (byte offset `0x20`); FONT_DATA's
+runtime copy is `0xB7968` (751,976 B), read from source word index 5 (byte
+offset `0x14`). The DSP `DATA_00E0` resource is the full 1 MiB extracted image;
+`DATA_0160` is the 10 MiB voice prompt database. These differences are expected
+for this release. Keep the extracted files at their original lengths.
+
+### Boot stage 0 descriptor consumption
+
+The Boot Program slot header is distinct from the FIRMWARE main-image header:
+the Boot Program carries `V1.01.00` at `0x40` and code at `0x100`, while the
+FIRMWARE header carries FINAL_ZZZ, CHECKBYTES, metadata, version, and
+descriptors. D75 Boot Program V1.01.00 reads only two fields from the first
+main-image descriptor:
+
+| Descriptor offset | Stage 0 use |
+| --- | --- |
+| `0xC8` | Destination/entry address; stock value `0xC0000000` |
+| `0xD0` | Copy length; stock value `0x300000` |
+
+The source is fixed at `0x60200000`; `0xC0` (flash start/source), `0xC4`
+(flash limit), and `0xCC` (image length) are not read by stage 0. The second
+descriptor at `0xE0` has no stage 0 reference. The validity gate at `0xA928`
+requires USB1 register `0x1E26048` bit0, `0x1E26020` bit7 or an I2C probe
+result other than `1`, and an exact 32-byte FINAL_ZZZ match at `0x60200040`;
+`CHECKBYTES` at `0x60200062` has no Boot Program reference. Stage 0 copies
+`0x300000` bytes and branches to `0xC0000000`, flat image offset zero.
+The stock FIRMWARE transfer ends after `$DL=0x280000` bytes. The copy
+therefore includes another 512 KiB beyond the extracted file. The ranges
+below include the start address and exclude the end address.
+
+| Part of the copy | NOR source | DDR destination |
+| --- | --- | --- |
+| FIRMWARE span, including installed overlays | `[0x60200000, 0x60480000)` | `[0xC0000000, 0xC0280000)` |
+| Additional 512 KiB | `[0x60480000, 0x60500000)` | `[0xC0280000, 0xC0300000)` |
+
+The [emulator](../emulator/thd75-emu/src/images.rs) models the extra bytes
+as erased flash. The SHA-256 of `0x80000` bytes of `FF` is
+`043e238a765f7cfbc62596a50e53c8ffb6b188a99357b0ebede251725d67589f`.
+The physical tail remains unmeasured in both NOR and DDR. Leave it unmapped
+when analyzing the extracted file alone. With the stock descriptor, stage 0
+copies any bytes present in this tail and stops before flat offset `0x300000`.
+
+On the invalid path, stage 0 copies the FLDM loader with a fixed source
+`0x60020000`, destination/entry `0xC0000000`, and length `0x40000`. The
+captured FLDM loader's own header descriptors at `0xC00000C0` and `0xC00000E0`
+have no loader-code xrefs; only the source `0x60200000` appears in loader code
+(`0xC00109F8`).
 
 ---
 
@@ -319,25 +405,28 @@ The TH-D75's main SoC is the [TI OMAP-L138](https://www.ti.com/product/OMAP-L138
 |--------|---------|------|---------|
 | ARM Internal RAM | `0x80000000` | 128 KB | Boot, fast-access |
 | DSP Internal RAM | `0x11800000` | varies | DSP-side code/data |
-| External Flash (NOR) | `0x60000000` | 32 MB | Where the updater writes — section addresses are FROM 0x60000000 |
-| External DDR | `0xC0000000` | 64 MB max | Where most code runs after boot |
+| External Flash (NOR) | `0x60000000` | 32 MiB | Add the section's NOR offset to this base for its CPU address |
+| External DDR | `0xC0000000` | 64 MiB max, end `0xC4000000` | Where most code runs after boot |
 
 Implications for reverse-engineering:
 
 - The `FIRMWARE` blob's stock NOR source is `0x60200000`; its file offset
   zero contains ARM exception vectors.
-- Each vector is `LDR PC, [PC, #imm]` referencing a literal pool entry
-  immediately after — the literal pool addresses are all in DDR at
-  `0xC0xxxxxx`.
+- Each vector uses `LDR PC, [PC, #imm]` to load its handler address from
+  the literal pool following the eight instructions. The handlers are
+  in DDR at `0xC0xxxxxx`.
 - Main-image bytes follow the direct analysis mapping
   `runtime = 0xC0000000 + flat_offset`. A pointer such as `0xC006F827`
   therefore resolves to Thumb handler bytes at flat offset `0x6F826`.
 - The service manual states that the main MPU copies its program from
   flash to DDR. The low-NOR region has since been captured in two matching
-  passes through the qualified normal-GM NOR route. Its Boot Program slot is
-  NOR offset `0x000000..0x01FFFF`; its FLDM loader slot is
-  `0x020000..0x05FFFF`. Exact main-image validation, copy length, and entry
-  mechanics remain unconfirmed here.
+  passes through the qualified normal-GM NOR route. The Boot Program occupies
+  NOR offsets `[0x000000, 0x020000)` and the FLDM loader occupies
+  `[0x020000, 0x060000)`. Captured stage 0 confirms the main-image validity gate
+  consumes `FINAL_ZZZ`, reads descriptor fields `0xC8`/`0xD0`, copies
+  `0x300000` bytes to `0xC0000000`, and branches there; the invalid FLDM path
+  copies `0x40000` bytes from `0x60020000` to `0xC0000000`. See
+  [boot stage 0 descriptor consumption](#boot-stage-0-descriptor-consumption).
 - That captured region lies below NOR offset `0x00200000` and is absent from
   the updater's main image. Bytes in the extracted `FIRMWARE` section are the
   main runtime, not the separate low-NOR bootloader. Capture tools and their
@@ -429,38 +518,167 @@ IMAGE_DATA header word `0x2C` points at 18 little-endian u32 offsets, each
 the start of one RGB565 palette (V1.03: table at `0x56AEC`, palettes at
 `0x56B34..0x57400`). The firmware loads them as nine pairs
 `{palette[i], palette[i + 9]}` and selects the pair member with the menu 906
-setting (config byte `0x1065`: 0 Black, 1 White). Grayscale PNGs are
+setting (config byte `0x1065`: 0 Black, 1 White). The palette switch reads RAM
+scheme byte `0xC23E5E83`; the exact propagation from config byte `0x1065` to
+that byte remains open (setter `util_set_byte_27C0E0` `0xC007BE30` exists, but
+no direct call chain was found in the IDB). Grayscale PNGs are
 palette-index images mapped through `palette[kind][scheme]` at blit time;
 indexed PNGs carry their own PLTE and mostly exist as pixel-identical twins,
 one per scheme. Text uses a 10-entry RGB565 pair in FIRMWARE at flat offsets
 `0x15FAFC` (Black) and `0x15FB10` (White). The screen background is entry 28
-of palette pair 3/12. `thd75-theme` edits exactly these tables, plus the
-10-byte header version at IMAGE_DATA offset 0 (`$VS=0`, `$VL=10`): the
-loader's SETUP compares those bytes with the KEX `$VA` and writes the
-section only when they differ.
+of palette pair 3/12. The runtime framebuffer is `0xC2349A40`, 240×180
+RGB565 with a 480-byte stride and extent `0xC2349A40..0xC235EBC0`
+(86,400 bytes); composition owner `state_call_2843A2` (`0xC003D708`) fills
+and draws records, and LCD command/data writes at `0x64000000`/`0x65000000`
+flush pixels. `thd75-theme` edits exactly these tables, plus the
+10-byte header version at IMAGE_DATA offset 0 (`$VS=0`, `$VL=10`). During
+SETUP the loader compares those bytes with the KEX `$VA` and reports
+whether the section needs updating. The host normally skips a current
+section. [Stock qualification](FLASHING.md#qualification) explicitly
+requests an IMAGE_DATA rewrite even when the section is current.
 
 ---
 
-## Font data (FONT_DATA) — not yet documented
+## Font data (FONT_DATA)
 
-The `FONT_DATA` section (768 KB at flash `0x01500000`) holds the radio's
-Shift-JIS bitmap fonts at 16×16 and 24×24 sizes (1-bit mono). Internal
-structure — table format, glyph indexing, encoding-to-offset mapping —
-is **not yet documented** in this project, and no extractor ships with
-`thd75-fw`.
+The `FONT_DATA` section (768 KiB at flash `0x01500000`) holds Shift-JIS
+bitmap fonts at 16×16 and 24×24 (1-bit mono). The firmware copies `0xB7968`
+bytes to DDR `0xC2800000`; file tail `0xB7968..0xBFFFF` is `FF`.
 
-Researchers wanting to start: inspect the first 256 bytes for header
-signatures and version strings, then look for repeating-period structure
-that would suggest fixed-size glyph cells (16×16 = 32 bytes per glyph at
-1-bit; 24×24 = 72 bytes; both are likely candidates).
+Header (V1.03 extracted file):
 
-## DSP firmware (DATA_00E0) — out of scope
+| Offset | Meaning |
+| ---: | --- |
+| `0x00..0x0F` | ASCII `5210 FONT DATA ` |
+| `0x10..0x13` | ASCII `1.00` |
+| `0x14` | Runtime copy length `0xB7968` |
+| `0x18` | Packed counts: low16 `524`, high16 `83` |
+| `0x1C` | Packed counts: low16 `2965`, high16 `3390` |
+| `0x20` | Glyph-table base offset `0x50` |
+| `0x28..0x40` | Seven relative table offsets: `0x4598`, `0x509E`, `0x1DA68`, `0x39CA4`, `0x4341C`, `0x44C1A`, `0x7A52C` |
 
-The `DATA_00E0` section (1.0 MB at flash `0x00E00000`) is the TI C674x
-AMBE2+ DSP firmware. AMBE2+ is patent-encumbered (DVSI), and the
-on-the-wire format is not documented in any of DVSI's public
-specifications. `thd75-fw` extracts the section as bytes but provides
-no parser; downstream RE work for this section is out of scope.
+Glyph tables start at `0x50 + relative offset`. 16×16 entries are 34 bytes
+(2-byte big-endian Shift-JIS code + 32-byte bitmap); 24×24 entries are
+74 bytes (code + 72-byte bitmap). The eight tables end exactly at `0xB7968`.
+First codes observed: class0 16×16 `0x8140`, class1 `0x8740`, class3 24×24
+`0x989F`. Rendering selects the table by code range
+(`lh30_dispatch...` `0xC008397E`), returns the bitmap pointer
+(`lh30_dispatch_via_283C94` `0xC0083ACC`), and writes MSB-first bits at the
+480-byte framebuffer stride (`lh30_switch_4cases` `0xC008419C`). FIRMWARE
+also has ASCII/symbol glyph pointer tables at `0x15A5A0`, `0x13EBC4`,
+`0x15F534`, and `0x15F9C0`.
+
+## Menu descriptors and PF button assignments
+
+The V1.03 menu registry has 145 descriptors of 20 bytes each in DDR
+`[0xC0043D84, 0xC00448D8)`. The PF rows use bytes `+0` and `+1` as inclusive
+option bounds, `+2` as the default function value and `+3` as a flag. The four
+pointers at `+4`, `+8`, `+12` and `+16` select the decoder, assignment writer,
+menu-enter handler (null for these rows) and label array, respectively.
+Menu numbers identify the user-facing settings. The table uses zero-based rows.
+
+| Key | Menu | Row | Descriptor | Config offset | Default value | Stored byte |
+| --- | ---: | ---: | --- | --- | ---: | --- |
+| Front PF1 | 940 | 105 | `0xC00445B8` | `0x107A` | 9 | `0x0A` |
+| Front PF2 | 941 | 106 | `0xC00445CC` | `0x107B` | 10 | `0x0B` |
+| Mic PF1 | 942 | 107 | `0xC00445E0` | `0x107C` | 30 | `0x22` |
+| Mic PF2 | 943 | 108 | `0xC00445F4` | `0x107D` | 31 | `0x23` |
+| Mic PF3 | 944 | 109 | `0xC0044608` | `0x107E` | 32 | `0x24` |
+
+The last column shows factory settings generated by stock V1.03 in emulation.
+The assignment table at `0xC0192638` contains 51 two-byte pairs of function
+value and stored byte. Entry 27 is Screen Capture, stored as `0x1F`.
+
+- **Menu selection.** Both front rows end at index 26 (`+1 = 0x1A`). The 27th
+  choice is M.IN, then the list wraps to 0. Mic rows end at 50 (`+1 = 0x32`)
+  and skip index 26, leaving 50 selectable options including Screen Capture.
+- **Decoding an assignment.** The decoder's comparison operand counts rows.
+  Front decoders search the first 27 rows and mic decoders search all 51.
+  The [PF patch](../src/thd75_fw/patches/pf-screen-capture.toml) widens both
+  front searches to 51. Menus 940 and 941 still end at M.IN.
+
+The table pointer at `0xC018C88C` selects `0xC018C628`. Front PF1 and PF2
+have logical key IDs 19 and 21, with Thumb pointers `0xC0037F29` and
+`0xC0037FD3` in that table. Mic PF1 through PF3 use IDs 22 through 24.
+Dispatch depends on the current screen. On Home, the active table at
+`0xC23DC558` routes the two front keys to `0xC005A4CC` and `0xC005A594`.
+The Screen Capture row at `0xC005A5F8 + 6 × 27` holds three 16-bit values
+`27, 12, 12`. Press dispatches action 27. The handlers suppress the two
+`12` values on release and repeat.
+
+The ARM reads front key transitions over I²C. The physical matrix scan and
+debounce timing remain unmeasured. The
+[mic input model](../emulator/thd75-emu/src/mic.rs) supplies channel 2
+samples and lets the ARM identify the key.
+
+Navigation state is at `0xC23E525C`. Relevant handlers include enter/select
+at `0xC0042C18`, option dispatch at `0xC0043094`, exit at `0xC0042F1C`,
+restore at `0xC0042FAE`, title render at `0xC0043084` and option-list
+render at `0xC0043C74`. Configuration bytes live in
+DDR `[0xC0C00000, 0xC0C50000)`. Menu writers send type-4 IPC messages through
+`ipc_send_msg_t4` at `0xC00116C6`. In emulation, the storage task commits
+the logical settings page to [virtual NOR](../emulator/thd75-emu/src/nor.rs)
+and a fresh CPU can read the saved assignments.
+
+## RTOS task descriptors and queues
+
+The 232-byte RTOS configuration starts at DDR `0xC23E189C`. The 25 task
+descriptors occupy `[0xC017E670, 0xC017E92C)`. Firmware task IDs run from
+1 through 25. For task `id`, the descriptor starts at
+`0xC017E670 + 28 × (id - 1)`. Its fields include flags at `+0`, entry
+callback at `+8`, priority at `+12`, stack size at `+16`, stack base at
+`+20` and a descriptor-record pointer at `+24`. For example, the application
+task has ID 16, row 15 and priority 15. Task 25 uses row 24.
+
+The initial IRQ wrapper `0xC00D7657` calls `0xC01702AD`. The scheduler at
+`0xC00A4778` maintains a 120-byte task control block per registered task.
+The IRQ slots and scheduler priority lists have separate allocations.
+The following ranges exclude the end address.
+
+| DDR range | Size | Use |
+| --- | ---: | --- |
+| `[0xC249A824, 0xC249A9B4)` | 400 bytes | 10 IRQ slots of 40 bytes each |
+| `[0xC249A9B4, 0xC249A9BC)` | 8 bytes | Priority list header |
+| `[0xC249A9BC, 0xC249AA4C)` | 144 bytes | 18 circular list nodes of 8 bytes each |
+
+The 14 registration table pointers start at configuration offset `0x50`.
+Each populated table begins with two 16-bit counts (capacity, used),
+followed by pointers indexed from 1. Table 0 holds task control blocks.
+In stock V1.03 emulation, occupancy changes between entry to Sys (task 1)
+and App (task 16). The remaining seven table pointers are null at both stops.
+
+| Table | Capacity | Used at Sys | Used at App |
+| --- | ---: | ---: | ---: |
+| 0 (tasks) | 28 | 25 | 25 |
+| 1 | 29 | 7 | 9 |
+| 2 | 8 | 4 | 4 |
+| 3 (endpoints) | 26 | 26 | 26 |
+| 5 | 14 | 0 | 8 |
+| 9 (allocation pools) | 30 | 29 | 30 |
+| 12 | 91 | 89 | 90 |
+
+At App entry, the [Rust emulator](../emulator/thd75-emu/src/startup.rs)
+checks each registered task's ID and callback against its descriptor and
+verifies the counts for all seven populated tables.
+
+## DSP firmware (DATA_00E0)
+
+On a configured V1.03 boot, ARM task 15 copies the 1 MiB DSP image from
+NOR address `0x60E00000` in three parts. The
+[emulator](../emulator/thd75-emu/src/devices.rs) compares every byte at
+`0xC00BCE90` before shared memory is reused. The file offsets below
+exclude the end offset.
+
+| File offsets | Destination address | Length |
+| --- | --- | ---: |
+| `[0x00000, 0x40000)` | `0x11800000` | 256 KiB |
+| `[0x40000, 0x60000)` | `0x80000000` | 128 KiB |
+| `[0x60000, 0x100000)` | `0xC2000000` | 640 KiB |
+
+The middle copy overwrites the Boot Program's former translation table at
+`0x80010000`. Check that table before DSP loading. The emulator lets the
+ARM's startup timer expire or supplies a [simulated reply](../emulator/thd75-emu/src/peer.rs).
+It does not execute C674x instructions.
 
 ## References and prior work
 

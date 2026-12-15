@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Offline validator for the stock selective IMAGE_DATA qualification trace.
 
 The validator is intentionally narrower than a general wire-trace reader.  A
@@ -27,9 +30,16 @@ import csv
 import hashlib
 import re
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final, NoReturn
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+from thd75_fw._compat import override
 
 from .diagnostics import (
     BANNER_END,
@@ -172,8 +182,27 @@ _QUALIFICATION_CHUNKS_WRITTEN: Final[int] = 42_370
 _QUALIFICATION_BYTES_WRITTEN: Final[int] = 10_846_242
 
 
+class _Failure(Enum):
+    TRACE = "invalid-trace"
+    CONFIG = "configuration"
+    NOTES = "runtime-notes"
+    SEQUENCE = "sequence"
+
+
 class QualificationError(ValueError):
     """The trace is incomplete or differs from the qualification contract."""
+
+    category = _Failure.TRACE
+
+
+@contextmanager
+def _checking(category: _Failure) -> Generator[None, None, None]:
+    """Attach a fixed category without changing the local diagnostic."""
+    try:
+        yield
+    except QualificationError as exc:
+        exc.category = category
+        raise
 
 
 @dataclass(frozen=True, slots=True)
@@ -407,23 +436,25 @@ def validate_qualification_trace(path: Path | str) -> QualificationResult:
     """
     trace_path = Path(path)
     parsed = _parse_trace(trace_path.read_text(encoding="utf-8"))
-    _validate_config(parsed.config)
-
-    for record in parsed.records:
-        if record.verb == _SELECT_TARGET:
-            msg = (
-                f"frame {record.ordinal}: SELECT_TARGET is forbidden in the "
-                "hardware-proven D75 sequence"
-            )
-            raise QualificationError(msg)
-    _validate_runtime_notes(parsed.notes)
-
-    (
-        setup_results,
-        written_segments,
-        chunks_written,
-        bytes_written,
-    ) = _validate_records(parsed.records)
+    with _checking(_Failure.CONFIG):
+        _validate_config(parsed.config)
+    with _checking(_Failure.SEQUENCE):
+        for record in parsed.records:
+            if record.verb == _SELECT_TARGET:
+                msg = (
+                    f"frame {record.ordinal}: SELECT_TARGET is forbidden in the "
+                    "hardware-proven D75 sequence"
+                )
+                raise QualificationError(msg)
+    with _checking(_Failure.NOTES):
+        _validate_runtime_notes(parsed.notes)
+    with _checking(_Failure.SEQUENCE):
+        (
+            setup_results,
+            written_segments,
+            chunks_written,
+            bytes_written,
+        ) = _validate_records(parsed.records)
     names = tuple(_STOCK_SEGMENTS[index].name for index in written_segments)
     return QualificationResult(
         trace_path=trace_path,
@@ -1095,16 +1126,61 @@ def _expect_ack(cursor: _Cursor, *, purpose: str) -> None:
     )
 
 
+def _print_summary(trace: Path) -> int:
+    """Print only validated counts or a fixed error category for sharing."""
+    try:
+        result = validate_qualification_trace(trace)
+    except FileNotFoundError:
+        reason = "missing-file"
+    except OSError:
+        reason = "unreadable-file"
+    except UnicodeError:
+        reason = "invalid-encoding"
+    except QualificationError as exc:
+        reason = exc.category.value
+    except ValueError:
+        # Conversion errors on oversized decimal fields may include trace text.
+        reason = _Failure.TRACE.value
+    else:
+        print(
+            f"VALID frames={result.frame_count} segments={result.written_segment_count} "
+            f"chunks={result.chunks_written} bytes={result.bytes_written}"
+        )
+        return 0
+    print(f"INVALID reason={reason}", file=sys.stderr)
+    return 1
+
+
+class _SummaryParser(argparse.ArgumentParser):
+    """Suppress argument errors that could echo parts of an unquoted path."""
+
+    @override
+    def error(self, message: str) -> NoReturn:
+        del message
+        self.exit(2, "INVALID reason=invalid-arguments\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for ``python -m thd75_fw.flash.qualification TRACE``."""
-    parser = argparse.ArgumentParser(
+    arguments = sys.argv[1:] if argv is None else argv
+    summary = any(arg.partition("=")[0] == "--summary" for arg in arguments)
+    parser_type = _SummaryParser if summary else argparse.ArgumentParser
+    parser = parser_type(
+        allow_abbrev=False,
         description=(
             "Validate a completed wire-trace v1 file against the exact stock "
             "selective IMAGE_DATA hardware-qualification profile."
         ),
     )
+    _ = parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="Show only validated counts or a fixed failure category for sharing.",
+    )
     _ = parser.add_argument("trace", type=Path, help="completed wire-trace v1 file")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
+    if args.summary:
+        return _print_summary(args.trace)
     try:
         result = validate_qualification_trace(args.trace)
     except (OSError, UnicodeError, QualificationError) as exc:

@@ -1,27 +1,26 @@
 //! OMAP-L138 SoC register definitions and safe MMIO wrappers for the
 //! TH-D75 firmware payloads.
 //!
-//! This is the *platform* crate of the `firmware/` workspace. It is
-//! the only crate that contains `unsafe { ... }` blocks; every block
-//! is in the private `registers` module, wrapped in a thin safe helper, and paired with
-//! a `// SAFETY:` comment articulating the invariant the caller
-//! upholds. Application crates ([`dumper`](https://docs.rs/dumper))
-//! sit on top of this safe API.
+//! The private `registers` module confines volatile access to aligned
+//! peripheral and NOR words. Its callers supply addresses from the OMAP
+//! memory map. Only pure calculations and compile-only examples are
+//! suitable for the host test runner.
 //!
 //! # Modules
 //!
-//! * `registers` — the crate-private audited MMIO boundary.
-//! * [`omap_l138`] — addresses and bit positions verified against the
+//! * `registers` implements the crate-private MMIO boundary.
+//! * [`omap_l138`] defines addresses and bit positions from the
 //!   OMAP-L138 Technical Reference Manual (TI SPRUH77).
-//! * [`uart`] — safe 16550-style UART API ([`uart::Uart`],
-//!   [`uart::BaudRate`], [`uart::UartId`]).
-//! * [`nor`] — safe reads of the EMIFA NOR-flash window
-//!   ([`nor::read_byte`], [`nor::read_word`]).
+//! * [`uart`] configures the 16550-style [`uart::Uart`] by
+//!   [`uart::BaudRate`] and [`uart::UartId`].
+//! * [`nor`] reads the EMIFA NOR window by [byte](nor::read_byte)
+//!   or [word](nor::read_word).
 //!
-//! # Safety story
+//! # Hardware assumptions
 //!
-//! Every public function in this crate is safe to call. The internal
-//! `unsafe` blocks rely on these invariants:
+//! The target must provide readable NOR and mapped, clocked peripherals
+//! before any register access. The internal volatile operations assume
+//! the selected address permits a word access without a bus fault.
 //!
 //! * Every crate-internal `Reg32` construction passes the absolute
 //!   address of a 32-bit memory-mapped peripheral register inside the
@@ -29,10 +28,6 @@
 //!   NOR window (`0x6000_0000..0x6200_0000`). All callers within this
 //!   crate use named constants from [`omap_l138`].
 //! * Word alignment is checked in debug builds at construction.
-//!
-//! Consumer crates use `#![deny(unsafe_code)]` and never call
-//! `unsafe { ... }` blocks of their own — they ride entirely on this
-//! crate's safe API.
 
 #![no_std]
 #![deny(unsafe_code)]

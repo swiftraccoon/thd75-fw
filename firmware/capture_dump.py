@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Swift Raccoon
+# SPDX-License-Identifier: GPL-3.0-only
+
 r"""Capture TH-D75 NOR bytes with one of the audited host protocols.
 
 ``d75d`` retains the existing custom-payload stream receiver. It is offline-only

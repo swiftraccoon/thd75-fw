@@ -72,11 +72,8 @@ vectors. Set `REBASE_TO_ANALYSIS_ADDRESS = False` to skip the rebase.
 ## What these scripts deliberately don't do
 
 - Create a second alias of the main blob at its NOR source address
-  `0x60200000`. The default DDR mapping is deliberate: the flat bytes
-  themselves contain the handler bodies addressed as
-  `0xC0000000 + flat_offset`. The stock updater establishes the NOR source,
-  while the D75 low bootloader's exact copy, validation, and entry mechanics
-  remain unresolved despite the separate low-NOR capture.
+  `0x60200000`. The default DDR mapping lets runtime pointers resolve
+  directly to handler bodies in the extracted file.
 - Name functions in the body of the firmware. Auto-analysis will find
   them via cross-references; manual reverse-engineering is still your
   job.
@@ -103,8 +100,16 @@ and its `9R` Thumb pointer `0xC006F827` resolves to handler bytes at flat
 offset `0x0006F826`. Loading the blob at a flash offset makes valid
 runtime pointers look external and prevents these xrefs from resolving.
 
-The official service manual states that the main MPU copies its program from
-flash to DDR. The byte mapping above is directly testable in the extracted
-image. The [low-NOR capture](https://github.com/swiftraccoon/thd75-fw/blob/main/firmware/CAPTURE.md#capture-evidence) establishes
-Boot Program and FLDM slot boundaries; exact validation, copy length, and entry
-semantics remain unresolved.
+### How much of the runtime image is in the file?
+
+Analysis of the [captured D75 Boot Program V1.01.00](https://github.com/swiftraccoon/thd75-fw/blob/main/firmware/CAPTURE.md#capture-evidence)
+shows that stage 0 checks the `FINAL_ZZZ` marker as one condition for
+normal startup. With the stock V1.03 [main-image descriptor](../docs/FORMAT.md#boot-stage-0-descriptor-consumption),
+it copies 3 MiB from NOR to DDR and begins execution at `0xC0000000`.
+
+The extracted `FIRMWARE` file covers the first 2.5 MiB of that range.
+The scripts map only the file's bytes. A pointer in the remaining
+512 KiB (`0xC0280000` through `0xC02FFFFF`) can therefore fall outside
+the loaded segment even with the correct base address. The physical
+contents of that range have not been measured. Leave it unmapped
+unless you have independent evidence for its contents.
