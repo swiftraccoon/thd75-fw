@@ -1,11 +1,19 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Native display and front keys for one offline TH-D75 emulator.
+//! Display and front keys for an offline TH-D75 or a linked comparison pair.
 
+mod browser;
 mod capture;
+mod desktop;
+mod pace;
 mod panel;
+mod playback;
+mod recording;
+mod tools;
+mod worker;
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
@@ -14,57 +22,225 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use eframe::egui::{self, ColorImage, Context, TextureHandle, TextureOptions};
-use thd75_emu::{DspMode, HEIGHT, Images, Key, MicKey, Radio, Screen, View, WIDTH};
+use thd75_emu::{
+    CatalogPatch, DspMode, HEIGHT, Key, PanelKey, Project, Radio, Screen, Telemetry, View, WIDTH,
+};
 
-const USAGE: &str = "Usage: thd75-emu-gui <sections-dir> [--boot <file>] [--reply] [--capture-dir <directory>] [--check]";
+const USAGE: &str = "Usage: thd75-emu-gui [<sections-dir|updater.exe>] [--boot <file>] [--boot-input <n>] [--reply | --timeout] [--profile <dir>] [--patched <dir> | --catalog <name> | --project <file>] [--compare] [--capture-dir <directory>] [--paused] [--record | --replay <file> | --demo <name>] [--check]";
 
 #[derive(Clone)]
 struct Source {
+    guide: Option<playback::Guide>,
+    record: bool,
     directory: PathBuf,
+    boot_input: u8,
+    paused: bool,
+    import: Option<PathBuf>,
+    prepared: Option<(thd75_emu::VirtualBackup, bool)>,
     boot: Option<PathBuf>,
+    patched: Option<PathBuf>,
+    catalog: Option<CatalogPatch>,
+    project: Option<Project>,
+    compare: bool,
+    profile: Option<PathBuf>,
     dsp: DspMode,
     capture: Option<PathBuf>,
 }
 
+impl Source {
+    fn has_patch(&self, patch: CatalogPatch) -> bool {
+        self.catalog == Some(patch) || self.project.as_ref().is_some_and(|p| p.contains(patch))
+    }
+
+    fn open_radio(&self) -> Result<Radio> {
+        let mut radio = if let Some(project) = &self.project {
+            project.open(
+                &self.directory,
+                self.boot.as_deref(),
+                self.dsp,
+                self.profile.as_deref(),
+                self.boot_input,
+            )?
+        } else if let Some(patch) = self.catalog {
+            patch.open(
+                &self.directory,
+                self.boot.as_deref(),
+                self.dsp,
+                self.profile.as_deref(),
+                self.boot_input,
+            )?
+        } else {
+            Radio::open_with_input(
+                &self.directory,
+                self.boot.as_deref(),
+                self.patched.as_deref(),
+                self.dsp,
+                self.profile.as_deref(),
+                self.boot_input,
+            )?
+        };
+        if let Some(path) = &self.import {
+            desktop::restore(&mut radio, path, self.prepared.as_ref()).context(
+                "Restore failed. Retry opens the radio without restoring. \
+                 Select the backup again in Setup to retry the restore.",
+            )?;
+            radio.save_profile()?;
+        }
+        radio.set_clock_running(true);
+        Ok(radio)
+    }
+}
+
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<(Source, bool)> {
     let (mut directory, mut boot, mut check) = (None, None, false);
-    let mut dsp = DspMode::Timeout;
-    let mut capture = None;
+    let mut dsp = None;
+    let mut boot_input = None;
+    let mut paused = false;
+    let mut compare = false;
+    let mut record = false;
+    let mut guide = None;
+    let mut catalog = None;
+    let mut project = None;
+    let (mut capture, mut patched, mut profile) = (None, None, None);
     while let Some(arg) = args.next() {
-        if arg == "--check" && !check {
+        if arg == "--boot-input" && boot_input.is_none() {
+            let value = args.next().context(USAGE)?;
+            let value = value.to_str().context(USAGE)?.parse::<u8>()?;
+            ensure!(value <= 15, "expected boot input 0..15");
+            boot_input = Some(value);
+        } else if arg == "--catalog" && catalog.is_none() {
+            catalog = Some(
+                args.next()
+                    .context(USAGE)?
+                    .to_str()
+                    .context(USAGE)?
+                    .parse()?,
+            );
+        } else if arg == "--compare" && !compare {
+            compare = true;
+        } else if arg == "--demo" && guide.is_none() {
+            guide = Some(playback::Guide::demo(
+                args.next().context(USAGE)?.to_str().context(USAGE)?,
+            )?);
+        } else if arg == "--replay" && guide.is_none() {
+            guide = Some(playback::Guide::read(args.next().context(USAGE)?.into())?);
+        } else if arg == "--record" && !record {
+            record = true;
+        } else if arg == "--paused" && !paused {
+            paused = true;
+        } else if arg == "--check" && !check {
             check = true;
-        } else if arg == "--reply" && dsp == DspMode::Timeout {
-            dsp = DspMode::Reply;
-        } else if arg == "--capture-dir" && capture.is_none() {
-            let dir = args.next().context(USAGE)?;
-            ensure!(!dir.to_string_lossy().starts_with('-'), "{USAGE}");
-            capture = Some(PathBuf::from(dir));
-        } else if arg == "--boot" && boot.is_none() {
-            let file = args.next().context(USAGE)?;
-            ensure!(!file.to_string_lossy().starts_with('-'), "{USAGE}");
-            boot = Some(PathBuf::from(file));
+        } else if arg == "--reply" && dsp.is_none() {
+            dsp = Some(DspMode::Reply);
+        } else if arg == "--timeout" && dsp.is_none() {
+            dsp = Some(DspMode::Timeout);
+        } else if matches!(
+            arg.to_str(),
+            Some("--capture-dir" | "--boot" | "--patched" | "--profile" | "--project")
+        ) {
+            let slot = match arg.to_str() {
+                Some("--capture-dir") => &mut capture,
+                Some("--boot") => &mut boot,
+                Some("--patched") => &mut patched,
+                Some("--project") => &mut project,
+                _ => &mut profile,
+            };
+            let value = args.next().context(USAGE)?;
+            ensure!(
+                slot.is_none() && !value.is_empty() && !value.to_string_lossy().starts_with('-'),
+                "{USAGE}"
+            );
+            *slot = Some(PathBuf::from(value));
         } else if directory.is_none() && !arg.to_string_lossy().starts_with('-') {
             directory = Some(PathBuf::from(arg));
         } else {
             bail!("{USAGE}");
         }
     }
+    let source = Source {
+        record,
+        project: project.as_deref().map(Project::read).transpose()?,
+        catalog,
+        compare,
+        directory: directory.context(USAGE)?,
+        boot_input: boot_input.unwrap_or(0),
+        paused: paused || check || compare || guide.is_some(),
+        guide,
+        import: None,
+        prepared: None,
+        boot,
+        patched,
+        profile,
+        dsp: dsp.unwrap_or(DspMode::Reply),
+        capture,
+    };
+    source.validate(check)?;
     Ok((
         Source {
-            directory: directory.context(USAGE)?,
-            boot,
-            dsp,
-            capture: capture
-                .map(|dir| capture::directory(&dir, check))
+            capture: source
+                .capture
+                .as_deref()
+                .map(|dir| capture::directory(dir, check))
                 .transpose()?,
+            ..source
         },
         check,
     ))
 }
 
+impl Source {
+    fn validate(&self, check: bool) -> Result<()> {
+        ensure!(
+            !check || self.profile.is_none(),
+            "use --check with a temporary session, omit --profile"
+        );
+        ensure!(
+            !self.record
+                || (self.profile.is_none() && !self.compare && (!check || self.capture.is_some())),
+            "record one temporary radio. --check --record needs --capture-dir"
+        );
+        ensure!(
+            self.guide.is_none()
+                || (!self.compare
+                    && !self.record
+                    && self.profile.is_none()
+                    && self.capture.is_none()),
+            "playback uses one temporary radio without recording or exports"
+        );
+        let edits = [
+            self.catalog.is_some(),
+            self.patched.is_some(),
+            self.project.is_some(),
+        ]
+        .into_iter()
+        .filter(|value| *value)
+        .count();
+        ensure!(edits <= 1, "choose --catalog, --project or --patched");
+        ensure!(
+            !self.compare || (edits == 1 && self.profile.is_none() && self.capture.is_none()),
+            "use --compare with a preview or edited directory and no profile or exports"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Command {
     Press(Key),
+    Tap(PanelKey),
+    Hold(PanelKey),
+    TimedHold(PanelKey, u16),
+    Chord(PanelKey, PanelKey, u16),
+    Turn(i16),
+    Wait,
+    Advance(u16),
+    Pause,
+    Setup,
+    Tools,
+
+    Power,
+    Backup,
+    Cancel,
     Restart,
     ToggleFm,
     Remount,
@@ -72,128 +248,195 @@ enum Command {
     Save,
 }
 
-struct Frame {
-    screen: Screen,
+#[derive(Clone, Copy, Default)]
+struct KeyState {
+    modes: [u8; 2],
+    locked: bool,
     assigned: bool,
     fm_mode: bool,
+}
+
+impl KeyState {
+    fn scanning(self) -> bool {
+        self.modes != [0; 2]
+    }
+}
+
+struct Frame {
+    reference: Option<worker::Reference>,
+    readings: tools::Readings,
+    response: Option<Result<tools::Reply>>,
+    screen: Screen,
+    activity: Telemetry,
+    clock: String,
+    keys: KeyState,
     export: Option<Result<PathBuf>>,
 }
 
 /// The worker sends one startup frame and one frame per accepted command.
 /// Dropping the command sender ends the worker after any in-flight action.
 struct Worker {
-    commands: SyncSender<Command>,
+    commands: Option<SyncSender<(Request, Option<PathBuf>)>>,
+    thread: Option<thread::JoinHandle<()>>,
     replies: Receiver<Result<Frame>>,
+}
+
+#[derive(Debug)]
+enum Request {
+    Play(usize),
+    Panel(Command),
+    Tool(tools::Action),
 }
 
 impl Worker {
     fn start(source: Source, ctx: Context) -> Result<Self> {
-        let (commands, requests) = mpsc::sync_channel(1);
+        let (commands, requests) = mpsc::sync_channel::<(Request, Option<PathBuf>)>(1);
         let (frames, replies) = mpsc::channel();
         // Construct and drop the CPU on this thread. Only owned RGB frames,
         // user actions and errors cross the channel.
-        let _worker = thread::Builder::new()
+        let worker = thread::Builder::new()
             .name("TH-D75".into())
             .spawn(move || {
-                let run = || -> Result<()> {
-                    let images = Images::load(&source.directory, source.boot.as_deref())?;
-                    let mut radio = Radio::with_dsp(images, source.dsp)?;
-                    let mut export = None;
-                    loop {
-                        let frame = Frame {
-                            screen: radio.screen()?,
-                            fm_mode: radio.fm_mode()?,
-                            assigned: source.capture.is_some() && radio.assigned(MicKey::Pf1)?,
-                            export: export.take(),
-                        };
-                        if frames.send(Ok(frame)).is_err() {
-                            break;
-                        }
-                        ctx.request_repaint();
-                        match requests.recv() {
-                            Ok(Command::Press(key)) => radio.press(key)?,
-                            Ok(Command::Restart) => radio.reload()?,
-                            Ok(Command::ToggleFm) => radio.set_fm_mode(!radio.fm_mode()?)?,
-                            Ok(Command::Remount) => radio.remount()?,
-                            Ok(Command::Assign) => {
-                                ensure!(source.capture.is_some(), "capture not enabled");
-                                radio.assign_capture(MicKey::Pf1)?;
-                            }
-                            Ok(Command::Save) => {
-                                let dir =
-                                    source.capture.as_deref().context("capture not enabled")?;
-                                export = Some(capture::save(dir, &radio.capture(MicKey::Pf1)?));
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                    Ok(())
-                };
-                if let Err(error) = run() {
+                if let Err(error) = worker::run(&source, &ctx, &requests, &frames) {
                     // The window may have closed while the guest was running.
                     drop(frames.send(Err(error)));
                     ctx.request_repaint();
                 }
             })?;
-        Ok(Self { commands, replies })
+        Ok(Self {
+            commands: Some(commands),
+            replies,
+            thread: Some(worker),
+        })
     }
 }
 
+// Finish an accepted action and its profile write before the window exits.
+impl Drop for Worker {
+    fn drop(&mut self) {
+        drop(self.commands.take());
+        if let Some(worker) = self.thread.take() {
+            drop(worker.join());
+        }
+    }
+}
+
+// Idle frames share the same single-request channel as user actions, but
+// controls stay enabled and queue input while an idle frame is in flight.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pending {
+    None,
+    Idle,
+    Action,
+}
+
 struct App {
+    player: playback::Player,
     source: Source,
     worker: Worker,
     screen: Option<Screen>,
+    pending: VecDeque<panel::Input>,
+    activity: Telemetry,
+    clock: String,
     texture: Option<TextureHandle>,
-    busy: bool,
+    comparison: Option<panel::Comparison>,
+    layout: panel::LayoutState,
+    request: Pending,
+    pace: pace::Pace,
+    controls: panel::Controls,
+    tools: tools::Tools,
+    setup: bool,
     error: Option<String>,
-    assigned: bool,
-    fm_mode: bool,
+    keys: KeyState,
     export: Option<Result<PathBuf>>,
 }
 
 impl App {
-    fn new(source: Source, ctx: &Context) -> Result<Self> {
+    fn new(mut source: Source, ctx: &Context) -> Result<Self> {
         ctx.set_theme(egui::Theme::Dark);
+        let worker = Worker::start(source.clone(), ctx.clone())?;
+        // Importing is a one-time action. Retry must not silently reapply it.
+        source.import = None;
+        source.prepared = None;
         Ok(Self {
-            worker: Worker::start(source.clone(), ctx.clone())?,
+            worker,
+            player: playback::Player::default(),
+            pace: pace::Pace::new(source.paused),
+            controls: if cfg!(test) {
+                panel::Controls::default()
+            } else {
+                panel::Controls::load()
+            },
+            tools: tools::Tools::default(),
+            setup: false,
+            clock: String::new(),
             source,
             screen: None,
+            pending: VecDeque::new(),
+            activity: Telemetry::default(),
             texture: None,
-            busy: true,
+            comparison: None,
+            layout: panel::LayoutState::default(),
+            request: Pending::Action,
             error: None,
-            assigned: false,
-            fm_mode: false,
+            keys: KeyState::default(),
             export: None,
         })
     }
 
     fn accept(&mut self, ctx: &Context, frame: Frame) -> Result<()> {
         let Frame {
+            reference,
+            readings,
+            response,
             screen,
-            assigned,
-            fm_mode,
+            activity,
+            clock,
+            keys,
             export,
         } = frame;
         ensure!(
             screen.rgb.len() == WIDTH * HEIGHT * 3,
             "Invalid LCD dimensions"
         );
-        let pixels = ColorImage::from_rgb([WIDTH, HEIGHT], &screen.rgb);
-        if let Some(texture) = &mut self.texture {
-            texture.set(pixels, TextureOptions::NEAREST);
-        } else {
-            self.texture = Some(ctx.load_texture("LCD", pixels, TextureOptions::NEAREST));
+        // Most automatic ticks leave all 43,200 LCD pixels unchanged.
+        if self
+            .screen
+            .as_ref()
+            .is_none_or(|prev| prev.rgb != screen.rgb)
+        {
+            let pixels = ColorImage::from_rgb([WIDTH, HEIGHT], &screen.rgb);
+            if let Some(texture) = &mut self.texture {
+                texture.set(pixels, TextureOptions::NEAREST);
+            } else {
+                self.texture = Some(ctx.load_texture("LCD", pixels, TextureOptions::NEAREST));
+            }
         }
+        if let Some(reference) = reference {
+            panel::Comparison::upload(
+                ctx,
+                &mut self.comparison,
+                reference,
+                &screen,
+                self.screen.as_ref(),
+            )?;
+        }
+        self.player.accept();
+        self.tools.accept(readings, response);
         self.screen = Some(screen);
-        self.assigned = assigned;
-        self.fm_mode = fm_mode;
-        self.export = export;
-        self.busy = false;
+        self.clock = clock;
+        if self.request != Pending::Idle {
+            self.pace.reset();
+            self.export = export;
+        }
+        self.activity = activity;
+        self.keys = keys;
+        self.request = Pending::None;
         Ok(())
     }
 
     fn update(&mut self, ui: &mut egui::Ui) -> Result<()> {
-        if self.busy {
+        if self.request != Pending::None {
             match self.worker.replies.try_recv() {
                 Ok(frame) => self.accept(ui.ctx(), frame?)?,
                 Err(TryRecvError::Empty) => {
@@ -202,28 +445,115 @@ impl App {
                 Err(TryRecvError::Disconnected) => bail!("The emulator worker stopped."),
             }
         }
+        if self.source.guide.is_some() {
+            return self.playback(ui);
+        }
+        if self.tools.open {
+            let _ = panel::draw(self, ui);
+            if let Some(action) = self.draw_tools(ui) {
+                let output = if action == tools::Action::SaveReplay {
+                    self.source.capture.clone()
+                } else if action == tools::Action::CopyProfile {
+                    Some(self.tools.copy_path()?)
+                } else {
+                    None
+                };
+                self.worker
+                    .commands
+                    .as_ref()
+                    .context("worker closed")?
+                    .try_send((Request::Tool(action), output))
+                    .context("sending a tool action")?;
+                self.request = Pending::Action;
+                ui.ctx().request_repaint();
+            }
+            return Ok(());
+        }
+        if self.screen.is_some() || self.error.is_some() {
+            self.controls.keyboard(ui, &mut self.pending);
+        }
         if let Some(action) = panel::draw(self, ui) {
-            self.dispatch(ui.ctx(), action)?;
+            if self.request == Pending::Idle
+                || (self.working() && matches!(action, Command::Turn(_)))
+            {
+                if self.pending.len() < 32 {
+                    self.pending.push_back(panel::Input::Shortcut(action));
+                }
+            } else {
+                self.dispatch(ui.ctx(), action)?;
+            }
+        }
+        while self.request == Pending::None && !self.setup {
+            let Some(input) = self.pending.pop_front() else {
+                break;
+            };
+            if let Some(action) = input.resolve(self.screen.as_ref().map(|s| s.state)) {
+                self.dispatch(ui.ctx(), action)?;
+            }
+        }
+        if self.request == Pending::None
+            && !self.setup
+            && !self.tools.open
+            && !self.controls.editing()
+            && self.screen.is_some()
+            && let Some(ticks) = self.pace.due(ui.ctx())
+        {
+            self.dispatch(ui.ctx(), Command::Advance(ticks))?;
         }
         Ok(())
     }
 
-    /// Ignore input until the worker publishes the state for the last command.
-    /// After a fatal guest error, Retry creates a new guest with factory settings.
+    /// Submit at most one command before the guest publishes the next LCD.
+    /// After a fatal guest error, Retry reopens the profile or a fresh session.
     fn dispatch(&mut self, ctx: &Context, action: Command) -> Result<()> {
-        if self.busy {
+        if self.request != Pending::None {
             return Ok(());
         }
+        let output = match action {
+            Command::Assign | Command::Save | Command::Backup => self.source.capture.clone(),
+
+            _ => None,
+        };
         match action {
+            Command::Tools => {
+                self.pending.clear();
+                self.tools.show();
+                ctx.request_repaint();
+                return Ok(());
+            }
+            Command::Setup => {
+                self.setup = true;
+                self.pending.clear();
+                return Ok(());
+            }
+            Command::Pause => {
+                self.pace.toggle();
+                ctx.request_repaint();
+                return Ok(());
+            }
             Command::Restart if self.error.is_some() => {
                 self.worker = Worker::start(self.source.clone(), ctx.clone())?;
                 self.error = None;
             }
+            _ if self.screen.is_none() => return Ok(()),
+            Command::Cancel if self.screen.as_ref().is_none_or(|s| s.state != View::Editor) => {
+                return Ok(());
+            }
             Command::Press(key) if !self.screen.as_ref().is_some_and(|s| s.allows(key)) => {
                 return Ok(());
             }
-            Command::ToggleFm | Command::Remount
+            Command::ToggleFm | Command::Remount | Command::Power | Command::Backup
                 if self.screen.as_ref().is_none_or(|s| s.state != View::Home) =>
+            {
+                return Ok(());
+            }
+            Command::ToggleFm | Command::Remount | Command::Backup
+                if self.keys.locked || self.keys.scanning() =>
+            {
+                return Ok(());
+            }
+            Command::Backup
+                if self.source.capture.is_none() || self.source.dsp != DspMode::Reply =>
             {
                 return Ok(());
             }
@@ -233,20 +563,33 @@ impl App {
             _ => self
                 .worker
                 .commands
-                .try_send(action)
+                .as_ref()
+                .context("worker closed")?
+                .try_send((Request::Panel(action), output))
                 .context("sending a radio key")?,
         }
-        self.busy = true;
+        self.request = if matches!(action, Command::Advance(_)) {
+            Pending::Idle
+        } else {
+            Pending::Action
+        };
         ctx.request_repaint();
         Ok(())
+    }
+
+    const fn working(&self) -> bool {
+        matches!(self.request, Pending::Action)
     }
 
     fn capture_action(&self) -> Option<Command> {
         let _directory = self.source.capture.as_ref()?;
         let screen = self.screen.as_ref()?;
-        if self.assigned {
+        if self.keys.locked {
+            return None;
+        }
+        if self.keys.assigned && screen.state != View::Panel {
             Some(Command::Save)
-        } else if screen.state == View::Home {
+        } else if !self.keys.assigned && !self.keys.scanning() && screen.state == View::Home {
             Some(Command::Assign)
         } else {
             None
@@ -254,16 +597,109 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+impl App {
+    fn draw(&mut self, ui: &mut egui::Ui) {
         if let Err(error) = self.update(ui) {
+            self.tools.open = false;
             self.error = Some(format!("{error:#}"));
-            self.busy = false;
-            self.screen = None;
-            self.texture = None;
+            self.request = Pending::None;
+            self.pending.clear();
+            if self.source.guide.is_none() {
+                self.screen = None;
+                self.texture = None;
+            } else {
+                self.player.stop();
+            }
+            self.comparison = None;
             ui.ctx().request_repaint();
         }
     }
+}
+
+fn check_input(app: &mut App, ctx: &Context, key: Option<egui::Key>) -> Result<Frame> {
+    if let Some(key) = key {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                panel::DEFAULT_SIZE,
+            )),
+            ..Default::default()
+        };
+        for pressed in [true, false] {
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let mut result = Ok(());
+        ctx.run_ui(input, |ui| {
+            app.controls.keyboard(ui, &mut app.pending);
+            let _ = panel::draw(app, ui);
+            if let Some(action) = app
+                .pending
+                .pop_front()
+                .and_then(|e| e.resolve(app.screen.as_ref().map(|s| s.state)))
+            {
+                result = app.dispatch(ctx, action);
+            }
+        })
+        .drop_without_applying_deltas();
+        result?;
+    }
+    ensure!(
+        app.request != Pending::None,
+        "no response to {key:?} {:?}",
+        app.error
+    );
+    app.worker.replies.recv_timeout(Duration::from_secs(90))?
+}
+
+/// Exercise both halves of the encoder cycle, six-digit entry and F + MR.
+/// Only the temporary guest used by --check receives this memory write.
+fn check_tuning(app: &mut App, ctx: &Context) -> Result<()> {
+    use egui::Key as K;
+    let home = app.screen.as_ref().context("missing Home")?.rgb.clone();
+    for (key, view) in [
+        (K::PageUp, View::Home),
+        (K::PageDown, View::Home),
+        (K::A, View::Home),
+        (K::A, View::Home),
+        (K::Enter, View::Panel),
+        (K::Num1, View::Panel),
+        (K::Num4, View::Panel),
+        (K::Num5, View::Panel),
+        (K::Num5, View::Panel),
+        (K::Num0, View::Panel),
+        (K::Num0, View::Home),
+        (K::X, View::Panel),
+        (K::Num2, View::Panel),
+        (K::Num0, View::Panel),
+        (K::Num1, View::Panel),
+        (K::Num2, View::Panel),
+        (K::Enter, View::Panel),
+        (K::ArrowLeft, View::Home),
+        (K::Num2, View::Home),
+    ] {
+        let frame = check_input(app, ctx, Some(key))?;
+        ensure!(
+            frame.screen.state == view,
+            "unexpected tuning view after {key:?}"
+        );
+        if key == K::PageUp {
+            ensure!(frame.screen.rgb != home, "dial did not change LCD");
+        } else if key == K::PageDown {
+            ensure!(
+                frame.screen.rgb == home,
+                "reverse detent did not restore LCD"
+            );
+        }
+        app.accept(ctx, frame)?;
+    }
+    println!("GUI dial, band switch, frequency entry and memory keys passed.");
+    Ok(())
 }
 
 /// Exercise the same worker, texture uploads, input routing and layout without a window.
@@ -271,6 +707,10 @@ fn check(source: Source) -> Result<()> {
     use egui::Key as K;
     let ctx = Context::default();
     let mut app = App::new(source, &ctx)?;
+    app.controls = panel::Controls::default();
+    if app.source.guide.is_some() {
+        return app.check_playback(&ctx);
+    }
     let mut original = None;
     let mut fm = false;
     for (key, view) in [
@@ -278,10 +718,20 @@ fn check(source: Source) -> Result<()> {
         (Some(K::M), View::Grid),
         (Some(K::Enter), View::Group),
         (Some(K::Enter), View::Item),
+        (Some(K::Enter), View::Editor),
+        (Some(K::ArrowUp), View::Editor),
+        (Some(K::Escape), View::Item),
         (Some(K::Escape), View::Group),
         (Some(K::Escape), View::Grid),
         (Some(K::Escape), View::Home),
         (Some(K::F5), View::Home),
+        (Some(K::M), View::Grid),
+        (Some(K::Num1), View::Group),
+        (Some(K::Num0), View::Item),
+        (Some(K::Num1), View::Editor),
+        (Some(K::ArrowDown), View::Editor),
+        (Some(K::Enter), View::Item),
+        (Some(K::M), View::Home),
         (Some(K::F), View::Home),
         (Some(K::M), View::Grid),
         (Some(K::Enter), View::Group),
@@ -293,37 +743,22 @@ fn check(source: Source) -> Result<()> {
         (Some(K::F), View::Home),
         (Some(K::R), View::Home),
     ] {
-        let mut input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                panel::DEFAULT_SIZE,
-            )),
-            ..Default::default()
-        };
-        if let Some(key) = key {
-            for pressed in [true, false] {
-                input.events.push(egui::Event::Key {
-                    key,
-                    physical_key: None,
-                    pressed,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                });
-            }
-            let mut command = None;
-            ctx.run_ui(input, |ui| command = panel::draw(&app, ui).or(command))
-                .drop_without_applying_deltas();
-            app.dispatch(&ctx, command.context("unhandled keyboard input")?)?;
-        }
-        ensure!(app.busy, "no response to {key:?} {:?}", app.error);
-        let frame = app.worker.replies.recv_timeout(Duration::from_secs(90))??;
+        let frame = check_input(&mut app, &ctx, key)?;
         ensure!(frame.screen.state == view, "unexpected view after {key:?}");
         if key == Some(K::F) {
             fm = !fm;
         }
-        ensure!(frame.fm_mode == fm, "FM mode changed unexpectedly");
+        ensure!(frame.keys.fm_mode == fm, "FM mode changed unexpectedly");
         if view == View::Item {
-            let code = if fm { "710" } else { "100" };
+            let code = if fm {
+                "710"
+            } else if key == Some(K::Enter)
+                && app.screen.as_ref().is_some_and(|s| s.state == View::Editor)
+            {
+                "101"
+            } else {
+                "100"
+            };
             ensure!(
                 frame.screen.code.as_deref() == Some(code),
                 "missing menu {code}"
@@ -340,7 +775,13 @@ fn check(source: Source) -> Result<()> {
     if app.source.capture.is_some() {
         capture::check(&mut app, &ctx)?;
     }
-    println!("GUI navigation, display, restart, FM mode and card remount passed.");
+    println!("GUI navigation, editing, display, restart, FM mode and card remount passed.");
+    if app.source.dsp == DspMode::Reply {
+        check_tuning(&mut app, &ctx)?;
+    }
+    if app.source.record {
+        recording::save_check(&mut app, &ctx)?;
+    }
     Ok(())
 }
 
@@ -349,18 +790,35 @@ fn main() -> Result<()> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
             "{USAGE}
+With no arguments, choose firmware and profiles in the setup window.
+--demo runs a guide (first-steps, aprs, aprs-stations, aprs-messages, dstar, hardware, route, band-scan, checks).
+--replay opens a local action file. Add --check to play it without a window.
+--record keeps a temporary session in memory. Save via Tools → Execution.
+--paused starts with automatic timer ticks paused. Keys still work.
+--boot-input selects a modeled GPIO setting from 0 to 15. The default is 0.
 --boot starts at the supplied Boot Program. The default starts at application reset.
---reply supplies a simulated DSP response during startup.
---capture-dir enables Mic PF1 assignment on Home and Save BMP to an existing directory.
+The default --reply supplies simulated DSP responses and serial completions.
+--timeout lets the firmware DSP startup timer expire.
+--profile saves settings and the virtual card between launches. Omit it with --check.
+--patched loads a local directory of edited sections over the stock base.
+--catalog previews orange-on-black or pf-screen-capture in memory.
+--project opens a local V1.03 TOML display project.
+--compare links a paused stock radio to the edited radio. Both are temporary.
+--capture-dir sets an existing directory for BMP screenshots and .D75 backups.
 --check runs without a window. With --capture-dir, it requires an empty temporary
-directory and writes one BMP there. Otherwise the check writes nothing."
+directory and writes one BMP plus a replay if --record was selected."
         );
         return Ok(());
     }
-    let (source, headless) = parse(args.into_iter())?;
-    if headless {
-        return check(source);
-    }
+    let source = if args.is_empty() {
+        None
+    } else {
+        let (source, headless) = parse(args.into_iter())?;
+        if headless {
+            return check(source);
+        }
+        Some(source)
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(panel::DEFAULT_SIZE)
@@ -370,7 +828,62 @@ directory and writes one BMP there. Otherwise the check writes nothing."
     eframe::run_native(
         "TH-D75 Firmware Emulator",
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(source, &cc.egui_ctx)?))),
+        Box::new(move |cc| Ok(Box::new(desktop::Desktop::new(source, &cc.egui_ctx)?))),
     )
     .map_err(|e| anyhow!("Cannot open the native window. {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_does_not_touch_a_saved_profile() -> Result<()> {
+        for args in [
+            &["stock", "--check", "--profile", "work"][..],
+            &["stock", "--patched", "--check"],
+            &["stock", "--profile", ""],
+            &["stock", "--compare"],
+            &["stock", "--catalog", "bad"],
+            &["stock", "--project", "a.toml", "--patched", "edits"],
+            &[
+                "stock",
+                "--project",
+                "a.toml",
+                "--catalog",
+                "orange-on-black",
+            ],
+            &["stock", "--catalog", "orange-on-black", "--patched", "dir"],
+            &[
+                "stock",
+                "--catalog",
+                "orange-on-black",
+                "--compare",
+                "--profile",
+                "saved",
+            ],
+            &[
+                "stock",
+                "--compare",
+                "--patched",
+                "edits",
+                "--capture-dir",
+                ".",
+            ],
+            &["stock", "--reply", "--timeout"],
+            &["stock", "--patched", "a", "--patched", "b"],
+        ] {
+            assert!(parse(args.iter().map(OsString::from)).is_err(), "{args:?}");
+        }
+        let (source, check) = parse(
+            ["stock", "--profile", "work", "--patched", "edited"]
+                .into_iter()
+                .map(OsString::from),
+        )?;
+        assert!(!check, "unexpected --check");
+        assert_eq!(source.dsp, DspMode::Reply);
+        assert_eq!(source.profile, Some("work".into()));
+        assert_eq!(source.patched, Some("edited".into()));
+        Ok(())
+    }
 }

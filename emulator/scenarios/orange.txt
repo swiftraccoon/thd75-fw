@@ -1,0 +1,8 @@
+// Compare the second choice in menu 906 against stock, then rewind.
+snapshot
+select:906
+enter
+down
+save
+menu
+rewind

@@ -1,0 +1,21 @@
+//> Set the virtual receiver's callsign in menu 500.
+select:500
+enter
+text:K1ABC
+save
+menu
+//> Enable APRS with F then 5.
+tap:f
+tap:5
+//> Deliver a numbered message to K1ABC.
+aprs:N0CALL:message:K1ABC:15:Hello friend
+tap:5
+expect:aprs-message:1:N0CALL:15:Hello friend
+//> Show an independent incoming acknowledgment without an outgoing message.
+aprs:N0CALL:ack:K1ABC:15
+tap:5
+//> The original message still occupies the first stored row.
+expect:aprs-message:1:N0CALL:15:Hello friend
+//> Open the Message List and inspect the original text.
+tap:4
+expect:view:Panel

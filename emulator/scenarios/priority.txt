@@ -1,0 +1,17 @@
+// Use a fresh temporary radio with startup input 0. This replaces the Pri slot.
+ab
+tune:433500
+store:pri
+tune:430000
+ab
+select:134
+enter
+down
+save
+menu
+signal:433500:128
+wait:320
+inspect
+clear-signals
+wait:320
+inspect

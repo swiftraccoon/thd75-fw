@@ -1,0 +1,24 @@
+// A failed check stops the script at the first unexpected result.
+expect:view:Home
+expect:count:0
+tune:145500
+store:012
+rename:012:Ridge
+expect:channel:012:145500000
+expect:name:012:Ridge
+select:903
+enter
+text:Local
+expect:draft:Local
+cancel
+expect:menu:903
+menu
+expect:hz:145500000
+snapshot
+clear:012
+expect:channel:012:empty
+rewind
+expect:count:1
+recall:012
+expect:memory:012
+expect:hz:145500000

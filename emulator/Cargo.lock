@@ -2266,7 +2266,10 @@ name = "thd75-emu"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "crc32fast",
+ "png",
  "sha2",
+ "toml_edit",
  "unicorn-engine",
 ]
 
@@ -2286,6 +2289,7 @@ dependencies = [
  "anyhow",
  "eframe",
  "thd75-emu",
+ "thd75-emu-cli",
 ]
 
 [[package]]

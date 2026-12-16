@@ -111,16 +111,39 @@ fn edge(cpu: &mut Cpu<'_>, present: bool) -> Result<()> {
 
 /// Reinsert the very same in-memory disk, preserving the running CPU.
 pub(crate) fn remount(cpu: &mut Cpu<'_>) -> Result<()> {
+    replace(cpu, None)
+}
+
+/// Exchange card bytes only after menu 820 completes and the removal
+/// edge is acknowledged. Watch for writes during ejection and insertion.
+pub(super) fn replace(cpu: &mut Cpu<'_>, replacement: Option<Vec<u8>>) -> Result<()> {
     ensure!(
         num(cpu, EVENT, 1)? == 0 && num(cpu, FS_STATE, 1)? == 2 && num(cpu, PRESENT, 1)? == 1,
         "remount requires a mounted card at Home"
     );
     let before = &cpu.get_data().devices.card;
     let previous = before.identifications;
-    let disk = before.disk.clone();
+    let mut disk = before.disk.clone();
+    // With FM Radio Mode on, V1.03 arms timer 0x57 on entry to Home.
+    // It expires after 91 ticks and can persist one page and two words.
+    // Let the guest finish that work before checking remount in isolation.
+    if crate::fm_enabled(cpu)? {
+        irq::advance(cpu, 91)?;
+        ensure!(
+            !cpu.get_data().nor.is_pending() && crate::fm_enabled(cpu)? && num(cpu, EVENT, 1)? == 0,
+            "unexpected guest state after FM startup"
+        );
+    }
     let writes = cpu.get_data().nor.bus_writes;
     unmount(cpu)?;
     edge(cpu, false)?;
+    if let Some(new) = replacement {
+        let card = &mut cpu.get_data_mut().devices.card;
+        ensure!(card.disk == disk, "card changed before removal");
+        disk = new;
+        card.disk.clone_from(&disk);
+        card.dirty = true;
+    }
     edge(cpu, true)?;
     irq::advance(cpu, 1)?;
     ensure!(num(cpu, FS_STATE, 1)? == 0, "premature remount");
@@ -174,6 +197,41 @@ mod tests {
             assert_eq!(radio.screen()?.state, View::Home);
             assert_eq!(radio.capture(MicKey::Pf1)?, first);
             assert_eq!(radio.cpu.get_data().devices.card.captures()?.len(), 2);
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
+    fn remount_after_enabling_fm() -> Result<()> {
+        let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
+        let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
+        for (mode, restart) in [(DspMode::Timeout, false), (DspMode::Reply, true)] {
+            let mut radio = Radio::with_dsp(Images::load(&dir, boot.as_deref())?, mode)?;
+            radio.set_fm_mode(true)?;
+            if restart {
+                radio.reload()?;
+            }
+            let before = radio.cpu.get_data();
+            let disk = before.devices.card.disk.clone();
+            let writes = before.nor.bus_writes;
+            let transactions = before.nor.transactions;
+            radio.remount()?;
+            let state = radio.cpu.get_data();
+            assert_eq!(state.nor.bus_writes - writes, 141);
+            assert_eq!(state.nor.transactions - transactions, 3);
+            assert!(state.devices.card.disk == disk, "SD changed during remount");
+            assert!(radio.fm_mode()?);
+            assert_eq!(radio.screen()?.state, View::Home);
+            let nor = state.nor.data.clone();
+            radio.remount()?;
+            let state = radio.cpu.get_data();
+            assert!(state.nor.data == nor, "settings changed on second remount");
+            assert!(
+                state.devices.card.disk == disk,
+                "SD changed on second remount"
+            );
+            assert!(radio.fm_mode()?);
         }
         Ok(())
     }

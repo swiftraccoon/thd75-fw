@@ -1,0 +1,6 @@
+//> Press MODE at Home to switch band A to DV.
+tap:mode
+//> Add a virtual carrier on 144.000 MHz and let the squelch open.
+signal:144000:128
+//> Receive the DIRECT header and short text. The guest draws the green popup.
+dstar:A:N0CALL:D75:Hello from the lab!

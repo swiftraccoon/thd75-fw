@@ -11,6 +11,7 @@ use std::{
     thread,
     time::Duration,
 };
+use thd75_emu_cli as _;
 
 use anyhow::{Context, Result, ensure};
 // The CLI binary owns the PNG encoder. This client only reads RGB8 frames.
@@ -45,10 +46,22 @@ fn exchange(mut input: ChildStdin, mut output: ChildStdout) -> Result<()> {
     ensure!(frame("frame", "Home - 0")? == home, "frame changed Home");
     let grid = frame("menu", "Grid - 1")?;
     let group = frame("enter", "Group 10- 1")?;
-    let item = frame("enter", "Item 100 0")?;
+    let item = frame("enter", "Item 100 1")?;
     ensure!(home != grid && grid != group && group != item, "stale LCD");
-    ensure!(frame("down", "Item 101 0")? != item, "unchanged item");
-    ensure!(frame("up", "Item 100 0")? == item, "item mismatch");
+    ensure!(frame("down", "Item 101 1")? != item, "unchanged item");
+    let edit = frame("enter", "Editor 101 1")?;
+    ensure!(
+        frame("down", "Editor 101 1")? != edit,
+        "choice did not move"
+    );
+    drop(frame("cancel", "Item 101 1")?);
+    ensure!(
+        frame("enter", "Editor 101 1")? == edit,
+        "cancel changed setting"
+    );
+    drop(frame("down", "Editor 101 1")?);
+    drop(frame("save", "Item 101 1")?);
+    drop(frame("up", "Item 100 1")?);
     ensure!(frame("back", "Group 10- 1")? == group, "group mismatch");
     ensure!(frame("back", "Grid - 1")? == grid, "grid mismatch");
     ensure!(frame("back", "Home - 0")? == home, "Home mismatch");
@@ -71,6 +84,8 @@ fn session(client: fn(ChildStdin, ChildStdout) -> Result<()>) -> Result<(ExitSta
     }
     if env::var_os("THD75_REPLY").is_some() {
         let _ = command.arg("--reply");
+    } else {
+        let _ = command.arg("--timeout");
     }
     let mut child = command
         .stdin(Stdio::piped())

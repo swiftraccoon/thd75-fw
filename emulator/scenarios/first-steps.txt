@@ -1,0 +1,32 @@
+//> Enter 145.500 MHz on the active VFO. Watch the large digits change.
+tune:145500
+//> Store the VFO in channel 012. This temporary radio starts with no memories.
+store:012
+//> Name the new channel Ridge so you can identify it on recall.
+rename:012:Ridge
+//> Open menu 903 to change the power-on message.
+select:903
+//> Enter opens the editor. The original value is still stored.
+enter
+//> Replace the draft with Local. Cancel here would discard the edit.
+text:Local
+//> Save commits the new message to the virtual settings memory.
+save
+//> Close the menu and return to the two receivers.
+menu
+//> Turn the radio off and on to save tuning and restart the application.
+power-cycle
+//> Check that the active VFO came back at 145.500 MHz.
+expect:hz:145500000
+//> Check the channel name in the radio's memory.
+expect:name:012:Ridge
+//> Reopen the power-on message to check the saved text.
+select:903
+enter
+expect:draft:Local
+//> Close this editor without making another change.
+cancel
+menu
+//> Recall Ridge. Choose Take over to keep using this temporary radio.
+recall:012
+expect:memory:012

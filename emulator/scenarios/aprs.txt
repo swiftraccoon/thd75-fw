@@ -1,0 +1,11 @@
+//> Press F at Home to open the function keys.
+tap:f
+//> Tap 5 to turn on the APRS receiver.
+tap:5
+//> Receive a fixed position and check the station name on the popup.
+aprs:N0CALL:40100000:-76200000
+//> Dismiss the position report.
+tap:5
+//> Open the Station List to see the stored report.
+tap:5
+expect:view:Panel

@@ -1,0 +1,22 @@
+// Two independent radios listen to the same scheduled stations.
+// receiver NAME STARTUP_INPUT
+receiver Ridge 0
+receiver Valley 8
+Valley> tune:145500
+*> station:4:144000000:128:off:Hill
+*> station:4:145500000:164:off:Town
+*> wait:30
+Ridge> expect:hz:144000000
+Ridge> expect:level:A:128
+Valley> expect:hz:145500000
+Valley> expect:level:A:164
+*> clear-signals
+*> wait:30
+*> tap:f
+*> tap:5
+*> aprs:N0CALL:move:40100000:-76200000:90:12
+*> tap:5
+*> expect:aprs-station:1:N0CALL
+Ridge> tap:5
+Ridge> expect:view:Panel
+Valley> expect:view:Home

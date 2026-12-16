@@ -1,0 +1,21 @@
+//> Force a leap-day rollover. The guest clock advances 100 ticks per second.
+rtc:2028-02-28T23:59:59
+wait:100
+expect:rtc:2028-02-29T00:00:00
+//> Supply uncalibrated readings to the three modeled power inputs.
+power-input:120:90:35
+expect:power:120:90:35
+//> Check whether the same power inputs are present after a normal shutdown.
+power-cycle
+expect:power:120:90:35
+//> Place an 88.5 Hz tone on the factory band A frequency.
+tone-hz:144000000:128:885
+tone
+tone
+wait:10
+expect:tone:A:on
+//> Switch to DCS 023 and let the receiver process the new station.
+dcs:144000000:128:023
+tone
+wait:10
+expect:tone:A:on

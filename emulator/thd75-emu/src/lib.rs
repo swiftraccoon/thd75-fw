@@ -1,12 +1,60 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Offline TH-D75 V1.03 ARM926 execution with volatile settings and card storage.
+//! Offline TH-D75 V1.03 ARM926 execution with optional persistent storage.
 //! One radio lives entirely on the thread that constructed it.
+//!
+//! # Edit a setting
+//!
+//! [`Radio::select_menu`] stops at the item. When a choice list opens,
+//! [`Radio::turn`] changes the highlighted option. Confirm with Enter or
+//! discard the edit with [`Radio::cancel_edit`]. An enabled profile only
+//! records data that the firmware has written to virtual storage.
+//!
+//! ```no_run
+//! use std::path::Path;
+//! use thd75_emu::{DspMode, Key, Radio, View};
+//!
+//! # fn main() -> anyhow::Result<()> {
+//! let mut radio = Radio::open(Path::new("stock"), None, None,
+//!     DspMode::Reply, Some(Path::new("my-radio")))?;
+//! radio.select_menu("101")?;
+//! radio.press(Key::Enter)?;
+//! if radio.screen()?.state == View::Editor {
+//!     radio.turn(-1)?;
+//!     radio.press(Key::Enter)?;
+//!     radio.save_profile()?;
+//! }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Tune and name a memory
+//!
+//! Frequency entry uses kHz. The readback uses Hz. Storing an occupied
+//! channel replaces its contents. This example uses a temporary radio.
+//!
+//! ```no_run
+//! use std::path::Path;
+//! use thd75_emu::{DspMode, Radio};
+//!
+//! # fn main() -> anyhow::Result<()> {
+//! let mut radio = Radio::open(Path::new("stock"), None, None, DspMode::Reply, None)?;
+//! radio.tune(145_500)?;
+//! radio.store_memory(12)?;
+//! radio.rename_memory(12, "Local")?;
+//! radio.reload()?;
+//! radio.recall_memory(12)?;
+//! assert_eq!(radio.frequency_hz()?, 145_500_000);
+//! assert_eq!(radio.memory_name(12)?.as_deref(), Some("Local"));
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! # Browse and take a screenshot
 //!
-//! The caller supplies a directory of unmodified sections from `thd75-extract`.
+//! The caller supplies the original updater or a directory of unmodified
+//! sections from `thd75-extract`.
 //! The first capture requires a key assignment at Home. The firmware stores
 //! both the assignment and the resulting file inside this session.
 //!
@@ -34,8 +82,12 @@
 
 mod boot;
 mod card;
+mod comparison;
+mod development;
 mod devices;
 mod display;
+pub mod dsp;
+mod encoder;
 mod images;
 mod irq;
 mod machine;
@@ -43,26 +95,41 @@ mod mic;
 #[cfg(test)]
 mod mmu_tests;
 mod nor;
+mod panel;
 mod peer;
+mod power;
+mod profile;
+mod reception;
+mod rtc;
 mod serial;
 mod startup;
 #[cfg(test)]
 mod stock_tests;
 
 use anyhow::{Result, ensure};
-pub use display::{HEIGHT, Key, Screen, View, WIDTH};
-pub use images::Images;
+pub use card::{
+    BackupSelection, BackupTrial, ConfigReport, DrSelection, SdEntry, SdRestoreError, VirtualBackup,
+};
+pub use comparison::Comparison;
+pub use development::{GuestState, Snapshot};
+pub use display::{HEIGHT, Key, MenuEntry, Screen, View, WIDTH};
+pub use images::{CatalogPatch, Images, Logo, Project};
 use machine::Cpu;
-use std::fmt;
+pub use panel::{MemoryChannel, PanelKey};
+pub use reception::{AprsMessage, AprsReport, DstarReport, Station, Tone};
+pub use rtc::TICKS_PER_SECOND;
+pub use serial::Telemetry;
+use std::{fmt, path::Path};
 
 /// How the simulated DSP responds during a session. The ARM runs in both
-/// modes. Neither option executes DSP instructions.
+/// modes. The [DSP reset probe](Radio::dsp_report) runs separately from
+/// both the peer and the timeout path.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DspMode {
     /// Let the application's own DSP startup timer expire.
     #[default]
     Timeout,
-    /// Supply a modeled startup handshake, samples and serial completions.
+    /// Supply a startup handshake, samples, runtime DSP acknowledgments and serial completions.
     Reply,
 }
 
@@ -107,7 +174,8 @@ fn fm_enabled(cpu: &Cpu<'_>) -> Result<bool> {
     Ok(mode == 1)
 }
 
-/// A stock guest. Dropping it discards its card and settings.
+/// A running guest. Use [`Self::open_profile`] and [`Self::save_profile`]
+/// to keep its settings and card when the session ends.
 ///
 /// Actions execute synchronously. An error after key delivery may leave
 /// guest state partially updated. Use a fresh session for reproducible
@@ -116,6 +184,7 @@ pub struct Radio {
     images: Images,
     cpu: Cpu<'static>,
     dsp: DspMode,
+    profile: Option<profile::Store>,
 }
 
 impl fmt::Debug for Radio {
@@ -128,6 +197,49 @@ impl fmt::Debug for Radio {
 }
 
 impl Radio {
+    /// Load the stock base and optional local edits, then start a new or
+    /// persistent session. Both desktop frontends use this entry point.
+    ///
+    /// # Errors
+    ///
+    /// Propagates image validation, profile access and startup failures.
+    pub fn open(
+        stock: &Path,
+        boot: Option<&Path>,
+        patched: Option<&Path>,
+        dsp: DspMode,
+        profile: Option<&Path>,
+    ) -> Result<Self> {
+        Self::open_with_input(stock, boot, patched, dsp, profile, 0)
+    }
+
+    /// As [`Self::open`], with the four-bit startup selector described by
+    /// [`Images::with_boot_input`]. Nondefault inputs need separate profiles.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid selectors and propagates errors from [`Self::open`].
+    pub fn open_with_input(
+        stock: &Path,
+        boot: Option<&Path>,
+        patched: Option<&Path>,
+        dsp: DspMode,
+        profile: Option<&Path>,
+        boot_input: u8,
+    ) -> Result<Self> {
+        let images = if let Some(path) = patched {
+            Images::load_patched(stock, boot, path)?
+        } else {
+            Images::load(stock, boot)?
+        }
+        .with_boot_input(boot_input)?;
+        if let Some(path) = profile {
+            Self::open_profile(images, dsp, path)
+        } else {
+            Self::with_dsp(images, dsp)
+        }
+    }
+
     /// Generate factory settings with the guest and boot to the home display.
     /// Uses [`DspMode::Timeout`].
     ///
@@ -148,25 +260,67 @@ impl Radio {
     pub fn with_dsp(images: Images, dsp: DspMode) -> Result<Self> {
         let settings = startup::defaults(&images)?;
         let cpu = startup::cold_start(&images, settings, None, dsp)?;
-        Ok(Self { images, cpu, dsp })
+        Ok(Self {
+            images,
+            cpu,
+            dsp,
+            profile: None,
+        })
     }
 
-    /// Restart with a fresh CPU and retain only the committed settings and virtual card.
+    /// Restart with a fresh CPU, the committed settings and the virtual card.
+    /// The RTC retains its time, even when frozen. Use [`Self::power_cycle`]
+    /// to also save the current tuning before restarting.
     ///
     /// # Errors
     ///
     /// Rejects a pending NOR operation. A startup failure leaves the previous
     /// guest, its settings and card in place.
     pub fn reload(&mut self) -> Result<()> {
+        self.save_profile()?;
+        let clock = self.clock()?;
+        let signals = self.stations();
         let state = self.cpu.get_data();
         ensure!(!state.nor.is_pending(), "pending NOR operation");
-        self.cpu = startup::cold_start(
+        let next = startup::cold_start(
             &self.images,
             state.nor.data.clone(),
             Some(state.devices.card.disk.clone()),
             self.dsp,
         )?;
+        let previous = std::mem::replace(&mut self.cpu, next);
+        if let Err(error) = self
+            .restore_clock(clock)
+            .and_then(|()| self.restore_signals(signals))
+        {
+            self.cpu = previous;
+            return Err(error);
+        }
         Ok(())
+    }
+
+    /// Compare committed settings NOR and virtual SD bytes, in that order.
+    /// The two booleans exclude ROM, CPU state and profile metadata.
+    #[must_use]
+    pub fn same_storage(&self, other: &Self) -> (bool, bool) {
+        let a = self.cpu.get_data();
+        let b = other.cpu.get_data();
+        (
+            a.nor.data == b.nor.data,
+            a.devices.card.disk == b.devices.card.disk,
+        )
+    }
+
+    /// SHA-256 of committed settings NOR and the complete virtual FAT16
+    /// disk, including free space. Use with [`Self::frame_digest`] to check
+    /// a deterministic replay. Profile headers are excluded.
+    #[must_use]
+    pub fn storage_digests(&self) -> (String, String) {
+        let data = self.cpu.get_data();
+        (
+            images::digest(&data.nor.data),
+            images::digest(&data.devices.card.disk),
+        )
     }
 
     /// Read the current LCD and available navigation actions.
@@ -193,9 +347,10 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Rejects other views and unexpected existing assignments. An execution
-    /// or verification failure may occur after the settings write.
+    /// Rejects a locked keypad, other views and unexpected choice lists.
+    /// Execution or verification can fail after the settings write.
     pub fn assign_capture(&mut self, key: MicKey) -> Result<()> {
+        self.require_shortcuts()?;
         ensure!(
             display::navigation(&self.cpu)?.0 == View::Home,
             "return Home to assign a key"
@@ -228,9 +383,10 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Rejects other views. A guest or card check can fail after unmounting,
+    /// Rejects a locked keypad or other views. A check can fail after unmounting,
     /// leaving the virtual card unavailable.
     pub fn remount(&mut self) -> Result<()> {
+        self.require_shortcuts()?;
         ensure!(
             display::navigation(&self.cpu)?.0 == View::Home,
             "return Home to remount"
@@ -252,13 +408,15 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Rejects other views. A failed editor, persistence or navigation
-    /// check may leave the guest in a menu with the new mode already saved.
+    /// Rejects a locked keypad or other views. A failed editor, persistence
+    /// or navigation check may leave the guest in a menu with the new mode
+    /// already saved.
     pub fn set_fm_mode(&mut self, enabled: bool) -> Result<()> {
         self.edit_fm(enabled, true)
     }
 
     fn edit_fm(&mut self, enabled: bool, confirm: bool) -> Result<()> {
+        self.require_shortcuts()?;
         ensure!(
             display::navigation(&self.cpu)?.0 == View::Home,
             "return Home before changing FM mode"
@@ -267,7 +425,7 @@ impl Radio {
         if old == enabled {
             return Ok(());
         }
-        let before = self.cpu.get_data().nor.bus_writes;
+        let before = self.cpu.get_data().nor.activity();
         // Menu, 7, 0, 0. Verify that the guest opened the intended editor.
         for (scan, event) in [(0x32, 1), (0x01, 2), (0x10, 2), (0x10, 3), (0x42, 3)] {
             self.cpu.get_data_mut().display = display::Display::default();
@@ -287,9 +445,14 @@ impl Radio {
         devices::scan(&mut self.cpu, if confirm { 0x40 } else { 0x41 })?;
         let nor = &self.cpu.get_data().nor;
         let expected = if confirm { enabled } else { old };
+        let saved = if confirm {
+            nor.replaced_page(before)
+        } else {
+            nor.activity() == before
+        };
         ensure!(
             !nor.is_pending()
-                && nor.bus_writes == before + if confirm { 145 } else { 0 }
+                && saved
                 && fm_enabled(&self.cpu)? == expected
                 && display::navigation(&self.cpu)?.1.as_deref() == Some("700"),
             "unexpected FM save result"
@@ -299,27 +462,106 @@ impl Radio {
         self.press(Key::Menu)
     }
 
-    /// Deliver a keypad edge to the guest. Stop at individual settings.
+    /// Allow pending guest timers and peripheral work to run without a key.
     ///
     /// # Errors
     ///
-    /// Rejects unavailable keys before delivery. Consult [`Screen::allows`]
-    /// on the latest frame. A failed scan, unexpected settings write or
-    /// inconsistent display update can occur after the guest changes view.
+    /// An interrupt or unfinished NOR transaction can fail after earlier ticks.
+    pub fn advance(&mut self, ticks: u16) -> Result<()> {
+        irq::advance(&mut self.cpu, u32::from(ticks))?;
+        ensure!(
+            !self.cpu.get_data().nor.is_pending(),
+            "unfinished settings write"
+        );
+        Ok(())
+    }
+
+    /// Deliver a navigation key. Enter confirms the current editor field.
+    /// Use [`Self::tap`] to send raw front-panel switches at any screen.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unavailable keys before delivery. A failed scan, unexpected
+    /// settings write or inconsistent display can occur after the guest changes view.
     pub fn press(&mut self, key: Key) -> Result<()> {
-        let (view, code, enter) = display::navigation(&self.cpu)?;
+        let (view, _, enter) = display::navigation(&self.cpu)?;
         ensure!(
             display::allowed(view, enter, key),
             "key {key:?} unavailable here"
         );
-        self.cpu.get_data_mut().display = display::Display::after(view, code);
         let before = self.cpu.get_data().nor.bus_writes;
-        devices::scan(&mut self.cpu, key.scan())?;
+        self.tap(key.into())?;
         ensure!(
-            self.cpu.get_data().nor.bus_writes == before,
+            matches!(view, View::Editor | View::Panel)
+                || self.cpu.get_data().nor.bus_writes == before,
             "settings changed during browsing"
         );
         let _navigation = display::navigation(&self.cpu)?;
         Ok(())
+    }
+
+    /// Select a menu item from Home using its three-character number.
+    /// Stop before activating the item, including for one-shot operations.
+    ///
+    /// # Errors
+    ///
+    /// Requires an unlocked keypad. A hidden item or unavailable group can
+    /// leave the guest in the menu.
+    pub fn select_menu(&mut self, code: &str) -> Result<()> {
+        self.require_shortcuts()?;
+        let [icon @ b'1'..=b'9', group @ b'0'..=b'9', b'0'..=b'9' | b'A'] = *code.as_bytes() else {
+            anyhow::bail!("expected a three-character menu number such as 101");
+        };
+        ensure!(
+            display::navigation(&self.cpu)?.0 == View::Home,
+            "select a menu from Home"
+        );
+        self.press(Key::Menu)?;
+        ensure!(
+            display::navigation(&self.cpu)?.0 == View::Grid,
+            "Menu did not open"
+        );
+        self.tap(PanelKey::Digit(icon - b'0'))?;
+        self.tap(PanelKey::Digit(group - b'0'))?;
+        for _ in 0..11 {
+            let (view, selected, _) = display::navigation(&self.cpu)?;
+            ensure!(view == View::Item, "group unavailable for {code}");
+            if selected.as_deref() == Some(code) {
+                return Ok(());
+            }
+            self.press(Key::Down)?;
+        }
+        anyhow::bail!("menu {code} unavailable")
+    }
+
+    /// Discard an unconfirmed setting. Left backs out of a choice, number
+    /// or limit pair. For text, the virtual side key dismisses the entire
+    /// menu. The keypad then returns to the same title without a restart.
+    ///
+    /// # Errors
+    ///
+    /// Rejects calls outside an editor. Propagates input and navigation errors.
+    pub fn cancel_edit(&mut self) -> Result<()> {
+        let (view, code, _) = display::navigation(&self.cpu)?;
+        ensure!(view == View::Editor, "no menu edit in progress");
+        if display::in_clock_editor(&self.cpu)? {
+            self.tap(PanelKey::Mode)?;
+            ensure!(
+                display::navigation(&self.cpu)?.0 == View::Item,
+                "clock editor did not close"
+            );
+            return Ok(());
+        }
+        if display::in_text_editor(&self.cpu)? {
+            let code = code.ok_or_else(|| anyhow::anyhow!("missing text menu number"))?;
+            return self.dismiss_text(&code);
+        }
+        for _ in 0..2 {
+            self.press(Key::Left)?;
+            if display::navigation(&self.cpu)?.0 != View::Editor {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("editor still open after cancel")
     }
 }

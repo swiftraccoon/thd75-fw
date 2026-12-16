@@ -1,0 +1,4 @@
+// Use --compare-catalog pf-screen-capture on fresh temporary guests.
+// Simulate the assignment that the front-panel menus omit.
+prepare-pf1
+pf1

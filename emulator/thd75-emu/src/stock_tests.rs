@@ -26,6 +26,22 @@ fn stock() -> Result<Radio> {
     )
 }
 
+// Exercise checked Enter without assuming one cancel key for all dialogs.
+// Rewind leaves the rest of the walk on the original, unedited menu.
+fn check_title(radio: &mut Radio, code: &str) -> Result<()> {
+    let saved = radio.snapshot()?;
+    radio
+        .press(Key::Enter)
+        .with_context(|| format!("entering {code}"))?;
+    let dialog = radio.screen()?;
+    assert!(
+        matches!(dialog.state, View::Editor | View::Panel),
+        "{code}: {dialog:?}"
+    );
+    assert_eq!(dialog.code.as_deref(), Some(code));
+    radio.rewind(&saved)
+}
+
 #[test]
 #[ignore = "requires local V1.03 sections"]
 fn menu_walk() -> Result<()> {
@@ -39,6 +55,7 @@ fn menu_walk() -> Result<()> {
     let disk = images::digest(&radio.cpu.get_data().devices.card.disk);
     let settings = radio.cpu.get_data().nor.data.clone();
     let mut codes = BTreeSet::new();
+    let mut unavailable = Vec::new();
     let mut hash = Sha256::new();
     radio.press(Menu)?;
     for (index, count) in [9, 4, 2, 2, 10, 6, 2, 5, 10].into_iter().enumerate() {
@@ -61,12 +78,17 @@ fn menu_walk() -> Result<()> {
             for n in 0..=16 {
                 let screen = radio.screen()?;
                 assert_eq!(screen.state, View::Item);
-                assert!(!screen.allows(Enter));
+                assert_eq!(screen.allows(Enter), screen.can_enter);
                 if n > 0 && radio.frame_digest()? == first {
                     break;
                 }
                 ensure!(n < 16, "no wrap in {group}");
                 let code = screen.code.context("missing code")?;
+                if screen.can_enter {
+                    check_title(&mut radio, &code)?;
+                } else {
+                    unavailable.push(code.clone());
+                }
                 ensure!(codes.insert(code.clone()), "duplicate menu {code}");
                 hash.update(code.as_bytes());
                 hash.update(display::frame(&radio.cpu)?);
@@ -94,6 +116,23 @@ fn menu_walk() -> Result<()> {
     assert_eq!(state.nor.data, settings);
     assert_eq!(state.nor.bus_writes, 0);
     assert_eq!(codes.len(), 213);
+    assert_eq!(
+        unavailable,
+        [
+            "102", "134", "411", "800", "801", "802", "803", "810", "811", "812", "813", "820",
+            "830", "931", "932", "933", "934", "935", "999",
+        ]
+    );
+    let catalog = radio.menu_catalog()?;
+    assert_eq!(catalog.len(), 221);
+    assert_eq!(
+        codes,
+        catalog
+            .into_iter()
+            .filter(|entry| entry.visible)
+            .map(|entry| entry.code)
+            .collect()
+    );
     // SHA-256 over the three ASCII code bytes followed by 86,400 raw LCD
     // bytes per item, in guest navigation order, across all nine icons.
     assert_eq!(
@@ -127,6 +166,13 @@ fn fm_mode_save_cancel_and_cold_reload() -> Result<()> {
         assert_eq!(radio.screen()?.state, View::Home);
         radio.reload()?;
         assert_eq!(machine::num(&radio.cpu, 0xc23e_5714, 1)?, expected);
+        assert_eq!(
+            radio
+                .menu_catalog()?
+                .iter()
+                .any(|entry| entry.visible && entry.code == "710"),
+            expected == 1
+        );
         if expected == 1 {
             if radio.dsp == DspMode::Reply {
                 assert_eq!(radio.cpu.get_data().devices.peer.sent, 14);
@@ -153,6 +199,10 @@ fn fm_mode_save_cancel_and_cold_reload() -> Result<()> {
                 radio.frame_digest()?,
                 "689b21cd2782ea06d484e894ebb5afda1dfaa6e1dbc81834357a7bceacd86602"
             );
+            radio.press(Key::Enter)?;
+            assert_eq!(radio.screen()?.state, View::Panel);
+            assert_eq!(radio.screen()?.code.as_deref(), Some("710"));
+            radio.press(Key::Left)?;
             radio.press(Key::Left)?;
         }
         radio.press(Key::Left)?;
@@ -197,5 +247,268 @@ fn recorded_menu_bmps() -> Result<()> {
         radio.press(key)?;
         assert_eq!(images::digest(&radio.capture(MicKey::Pf1)?), expected);
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn editor_save_cancel_and_reload() -> Result<()> {
+    use Key::*;
+    let mut radio = stock()?;
+    for (code, steps) in [
+        ("101", vec![Down]),
+        ("901", vec![Up]),
+        ("100", vec![Up, Enter, Up]),
+        ("903", vec![]),
+        ("906", vec![Down]),
+    ] {
+        radio.select_menu(code)?;
+        let original = radio.cpu.get_data().nor.data.clone();
+
+        for save in [false, true] {
+            radio.press(Enter)?;
+            assert_eq!(radio.screen()?.state, View::Editor, "{code}");
+            assert_eq!(radio.screen()?.code.as_deref(), Some(code));
+            for &key in &steps {
+                radio.press(key)?;
+            }
+            if code == "903" {
+                radio.tap(PanelKey::Digit(2))?;
+                radio.tap(PanelKey::Digit(3))?;
+            }
+            if save {
+                radio.press(Enter)?;
+                assert_eq!(radio.screen()?.state, View::Item, "{code}");
+                assert!(
+                    radio.cpu.get_data().nor.data != original,
+                    "{code} did not save"
+                );
+                let saved = radio.cpu.get_data().nor.data.clone();
+                radio.reload()?;
+                radio.select_menu(code)?;
+                assert!(
+                    radio.cpu.get_data().nor.data == saved,
+                    "lost saved settings for {code}"
+                );
+                radio.press(Menu)?;
+            } else {
+                radio.cancel_edit()?;
+                assert_eq!(radio.screen()?.state, View::Item, "{code}");
+                assert_eq!(radio.screen()?.code.as_deref(), Some(code));
+                assert!(
+                    radio.cpu.get_data().nor.data == original,
+                    "cancel wrote settings for {code}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn numeric_shortcuts_report_the_current_editor() -> Result<()> {
+    let mut radio = stock()?;
+    for code in ["101", "901", "903", "906", "700"] {
+        radio.press(Key::Menu)?;
+        for digit in code.bytes() {
+            radio.tap(PanelKey::Digit(digit - b'0'))?;
+        }
+        assert_eq!(radio.screen()?.code.as_deref(), Some(code));
+        assert_eq!(radio.screen()?.state, View::Editor);
+        radio.cancel_edit()?;
+        assert_eq!(radio.screen()?.code.as_deref(), Some(code));
+        radio.press(Key::Menu)?;
+    }
+    for key in [
+        PanelKey::Menu,
+        PanelKey::Digit(1),
+        PanelKey::Digit(0),
+        PanelKey::Digit(2),
+    ] {
+        radio.tap(key)?;
+    }
+    let disabled = radio.screen()?;
+    assert_eq!(disabled.code.as_deref(), Some("102"));
+    assert!(!disabled.can_enter, "disabled shortcut became editable");
+    radio.press(Key::Menu)?;
+    radio.select_menu("999")?;
+    assert!(radio.press(Key::Enter).is_err(), "Enter activated Reset");
+    assert_eq!(radio.screen()?.state, View::Item);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn capture_from_a_custom_assignment_and_text_editor() -> Result<()> {
+    let mut radio = stock()?;
+    radio.select_menu("942")?;
+    radio.press(Key::Enter)?;
+    for _ in 0..4 {
+        radio.press(Key::Up)?;
+    }
+    radio.press(Key::Enter)?;
+    radio.reload()?;
+    radio.assign_capture(MicKey::Pf1)?;
+    radio.select_menu("903")?;
+    radio.press(Key::Enter)?;
+    let before = radio.frame_digest()?;
+    let bmp = radio.capture(MicKey::Pf1)?;
+    assert!(bmp.starts_with(b"BM"), "guest did not write a BMP");
+    assert_eq!(radio.frame_digest()?, before);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn capture_after_retuning_and_recalling_memory() -> Result<()> {
+    let stock = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
+    let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
+    let mut radio = Radio::open(&stock, boot.as_deref(), None, DspMode::Reply, None)?;
+    radio.assign_capture(MicKey::Pf1)?;
+    radio.tune(145_500)?;
+    radio.store_memory(12)?;
+    radio.recall_memory(12)?;
+    let bitmap = radio.capture(MicKey::Pf1)?;
+    assert!(bitmap.starts_with(b"BM"), "missing BMP after memory recall");
+    assert_eq!(radio.frequency_hz()?, 145_500_000);
+    assert_eq!(radio.memory_channel()?, Some(12));
+    assert_eq!(radio.screen()?.state, View::Home);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn alternate_boot_menus() -> Result<()> {
+    let path = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
+    let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
+    // Each group has additional trailing titles on one set of inputs.
+    for (input, additional) in [
+        (12, &["105", "136", "946"][..]),
+        (15, &["596", "597", "598", "599"][..]),
+    ] {
+        let mut radio =
+            Radio::open_with_input(&path, boot.as_deref(), None, DspMode::Reply, None, input)?;
+        let entries = radio.menu_catalog()?;
+        assert_eq!(
+            entries.iter().filter(|e| e.visible).count(),
+            213 + additional.len()
+        );
+        for &code in additional {
+            let entry = entries
+                .iter()
+                .find(|item| item.code == code)
+                .context("missing title")?;
+            assert!(entry.visible, "{code} hidden for boot input {input}");
+            radio.select_menu(code)?;
+            assert_eq!(radio.screen()?.code.as_deref(), Some(code));
+            assert_eq!(
+                machine::num(&radio.cpu, 0xc23e_207c, 2)?,
+                u32::from(entry.index)
+            );
+            assert_eq!(radio.screen()?.can_enter, code != "946", "{code}");
+            radio.press(Key::Menu)?;
+        }
+        assert_eq!(radio.cpu.get_data().nor.bus_writes, 0);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn checklist_toggle_cancel_and_commit() -> Result<()> {
+    let mut radio = stock()?;
+    for code in ["181", "406", "509", "551", "631", "911", "960"] {
+        radio.select_menu(code)?;
+        let before = radio.cpu.get_data().nor.bus_writes;
+        for save in [false, true] {
+            radio.press(Key::Enter)?;
+            radio.press(Key::Down)?;
+            radio.press(Key::Enter)?;
+            assert_eq!(radio.screen()?.state, View::Editor, "{code}");
+            assert_eq!(radio.cpu.get_data().nor.bus_writes, before);
+            if save {
+                radio.save_edit()?;
+            } else {
+                radio.cancel_edit()?;
+            }
+            assert_eq!(radio.screen()?.state, View::Item, "{code}");
+            assert_eq!(radio.screen()?.code.as_deref(), Some(code));
+            assert_eq!(
+                radio.cpu.get_data().nor.bus_writes - before,
+                if save { 145 } else { 0 }
+            );
+        }
+        radio.press(Key::Menu)?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn nested_audio_clock_and_group_editors() -> Result<()> {
+    use Key::*;
+    let mut radio = stock()?;
+    radio.select_menu("950")?;
+    let date = radio.rtc_time()?;
+    for key in [Enter, Up, Right, Right] {
+        radio.press(key)?;
+    }
+    radio.cancel_edit()?;
+    assert_eq!(radio.rtc_time()?, date);
+    radio.press(Enter)?;
+    radio.press(Up)?;
+    radio.save_edit()?;
+    assert_eq!(radio.rtc_time()?, "2026-12-15 13:21:00");
+    radio.press(Menu)?;
+    for code in ["910", "912", "913", "201"] {
+        radio.select_menu(code)?;
+        let before = radio.cpu.get_data().nor.bus_writes;
+        radio.press(Enter)?;
+        radio.press(Down)?;
+        if code != "910" {
+            radio.press(Enter)?;
+            if code == "201" {
+                radio.tap(PanelKey::Digit(3))?;
+            } else {
+                radio.press(Down)?;
+            }
+        }
+        radio.save_edit()?;
+        assert_eq!(radio.cpu.get_data().nor.bus_writes - before, 145, "{code}");
+        if code != "910" {
+            assert_eq!(radio.screen()?.state, View::Editor, "{code}");
+            radio.press(Left)?;
+        }
+        assert_eq!(radio.screen()?.state, View::Item, "{code}");
+        assert_eq!(radio.screen()?.code.as_deref(), Some(code));
+        radio.press(Menu)?;
+    }
+
+    // USB Out Select becomes editable in single-band B operation.
+    for key in [PanelKey::Ab, PanelKey::Function, PanelKey::Ab] {
+        radio.tap(key)?;
+    }
+    radio.select_menu("102")?;
+    radio.press(Enter)?;
+    assert_eq!(radio.screen()?.state, View::Editor);
+    radio.cancel_edit()
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn list_and_information_dialogs_keep_their_menu_number() -> Result<()> {
+    let mut radio = stock()?;
+    for code in ["200", "300", "840", "922", "991"] {
+        radio.select_menu(code)?;
+        radio.press(Key::Enter)?;
+        assert_eq!(radio.screen()?.state, View::Panel, "{code}");
+        assert_eq!(radio.screen()?.code.as_deref(), Some(code));
+        assert!(radio.save_edit().is_err(), "accepted save on {code}");
+        radio.press(Key::Left)?;
+        assert_eq!(radio.screen()?.state, View::Item);
+        radio.press(Key::Menu)?;
+    }
+    assert_eq!(radio.cpu.get_data().nor.bus_writes, 0);
     Ok(())
 }

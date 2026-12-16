@@ -32,15 +32,19 @@ const SITES: [u64; 8] = [
     0x6000_a88c,
     0x6000_a8c8,
 ];
-const STATUS: [(u64, u64, i64); 4] = [
-    (0x6000_a834, SELECTOR, 0),
-    (0x6000_a76c, SELECTOR + 3, 0),
-    (0x6000_a860, SELECTOR + 4, 0),
-    (0x6000_a864, SELECTOR + 2, 255),
-];
 
-#[derive(Default)]
+fn status_writes(input: u8) -> [(u64, u64, i64); 4] {
+    [
+        (0x6000_a834, SELECTOR, 0),
+        (0x6000_a76c, SELECTOR + 3, i64::from(input)),
+        (0x6000_a860, SELECTOR + 4, 0),
+        (0x6000_a864, SELECTOR + 2, 255),
+    ]
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct BootTrace {
+    input: u8,
     sites: usize,
     statuses: usize,
     wrote_zero: bool,
@@ -60,7 +64,8 @@ impl BootTrace {
 
     fn status(&mut self, pc: u64, address: u64, width: usize, value: i64) -> Result<()> {
         ensure!(
-            width == 1 && STATUS.get(self.statuses) == Some(&(pc, address, value)),
+            width == 1
+                && status_writes(self.input).get(self.statuses) == Some(&(pc, address, value)),
             "unexpected boot status write at {pc:#x}"
         );
         self.statuses += 1;
@@ -70,7 +75,7 @@ impl BootTrace {
     fn check_copy(&self) -> Result<()> {
         ensure!(
             self.sites == SITES.len()
-                && self.statuses == STATUS.len()
+                && self.statuses == status_writes(self.input).len()
                 && self.wrote_zero
                 && self.checked_markers,
             "incomplete normal boot trace"
@@ -196,7 +201,12 @@ fn observe(cpu: &mut Cpu<'_>) -> Result<Vec<UcHookId>> {
 }
 
 /// Leave the CPU at the application data initializer with settings MMIO active.
-pub(crate) fn handoff(cpu: &mut Cpu<'_>, program: &[u8], installed: &[u8]) -> Result<()> {
+pub(crate) fn handoff(
+    cpu: &mut Cpu<'_>,
+    program: &[u8],
+    installed: &[u8],
+    input: u8,
+) -> Result<()> {
     ensure!(program.len() == 0x2_0000, "invalid boot sector size");
     ensure!(
         installed.len() == usize::try_from(COPY_SIZE)?,
@@ -214,6 +224,7 @@ pub(crate) fn handoff(cpu: &mut Cpu<'_>, program: &[u8], installed: &[u8]) -> Re
     cpu.mem_map(SOURCE, COPY_SIZE, Prot::READ)?;
     cpu.mem_write(SOURCE, installed)?;
 
+    cpu.get_data_mut().boot.input = input;
     let hooks = observe(cpu)?;
     run(cpu, ROM + 4, BRANCH)?;
     cpu.get_data().boot.check_copy()?;
@@ -222,7 +233,7 @@ pub(crate) fn handoff(cpu: &mut Cpu<'_>, program: &[u8], installed: &[u8]) -> Re
         "guest boot copy differs from installed application"
     );
     ensure!(
-        cpu.mem_read_as_vec(SELECTOR, 5)? == [0, 0, 255, 0, 0],
+        cpu.mem_read_as_vec(SELECTOR, 5)? == [0, 0, 255, input, 0],
         "unexpected boot status bytes"
     );
     for id in hooks {
@@ -254,6 +265,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn boot_trace_checks_selected_input() -> Result<()> {
+        let mut trace = BootTrace {
+            input: 12,
+            ..BootTrace::default()
+        };
+        trace.status(0x6000_a834, SELECTOR, 1, 0)?;
+        assert!(
+            trace.status(0x6000_a76c, SELECTOR + 3, 1, 0).is_err(),
+            "accepted the default input"
+        );
+        trace.status(0x6000_a76c, SELECTOR + 3, 1, 12)
+    }
+
+    #[test]
     fn boot_trace_requires_order_and_explicit_status_writes() -> Result<()> {
         let mut trace = BootTrace::default();
         assert!(trace.visit(0x6000_a86c).is_err());
@@ -262,8 +287,8 @@ mod tests {
             trace.visit(address)?;
         }
         assert!(trace.visit(SITES[0]).is_err());
-        assert!(trace.status(STATUS[0].0, SELECTOR, 4, 0).is_err());
-        for (pc, address, value) in STATUS {
+        assert!(trace.status(status_writes(0)[0].0, SELECTOR, 4, 0).is_err());
+        for (pc, address, value) in status_writes(0) {
             trace.status(pc, address, 1, value)?;
         }
         assert!(trace.check_copy().is_err());

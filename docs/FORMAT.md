@@ -154,9 +154,17 @@ implicitly: silently preferring one could substitute a stale resource from a
 different updater. Callers may supply an extracted resource only through an
 explicit resource-file option.
 
-The byte scanner is O(n) on file size; the worst case (43 MB updater)
-runs in roughly 100 ms on modern hardware. Cipher decryption + Intel
-HEX parsing dominates the end-to-end runtime, not the scan.
+The Python byte scanner is O(n) on file size. The 43 MB updater scan
+takes roughly 100 ms on modern hardware. Most of the time goes to cipher
+decryption and Intel HEX parsing.
+
+The [Rust emulator reader](../emulator/thd75-emu/src/images/updater.rs)
+supports one exact stock updater. It verifies all 43,324,928 bytes against
+SHA-256 `a76f0c80525c942c983bd62494109e15270380a6b5964d6c2a6b4726331f60ad`
+before reading the resource at file offsets `[128006, 43267621)`. It
+decodes all seven sections in order, then verifies the lengths and hashes
+of the sections needed for the chosen startup route. The
+`matches_extraction` test compares that result with a local extraction.
 
 ---
 
@@ -611,6 +619,15 @@ debounce timing remain unmeasured. The
 [mic input model](../emulator/thd75-emu/src/mic.rs) supplies channel 2
 samples and lets the ARM identify the key.
 
+The [front panel](../emulator/thd75-emu/src/panel.rs) encodes transitions
+for all 22 switches using the lookup at `0xC01925BC`. The
+[encoder](../emulator/thd75-emu/src/encoder.rs) shares GPIO bank 6
+interrupt 48 with the keyboard. Task 22 samples `GP6[10]` on each
+armed edge of `GP6[11]`. The emulator advances seven guest timer
+ticks per detent to let the firmware consume the movement. This interval
+is a simulation choice. In the stock application, the same positive
+detent selects the next list entry or raises the active VFO frequency.
+
 Navigation state is at `0xC23E525C`. Relevant handlers include enter/select
 at `0xC0042C18`, option dispatch at `0xC0043094`, exit at `0xC0042F1C`,
 restore at `0xC0042FAE`, title render at `0xC0043084` and option-list
@@ -618,7 +635,185 @@ render at `0xC0043C74`. Configuration bytes live in
 DDR `[0xC0C00000, 0xC0C50000)`. Menu writers send type-4 IPC messages through
 `ipc_send_msg_t4` at `0xC00116C6`. In emulation, the storage task commits
 the logical settings page to [virtual NOR](../emulator/thd75-emu/src/nor.rs)
-and a fresh CPU can read the saved assignments.
+and a fresh CPU can read the saved assignments. The
+[profile tests](../emulator/thd75-emu/src/profile.rs) check page migration
+when a settings sector fills. They also distinguish a live frequency
+change from a channel store. Storing a channel writes two logical pages
+and the reloaded guest can recall the frequency.
+
+### Text and channel editors
+
+Menu 903 uses event 8. The [power-on message test](../emulator/thd75-emu/src/panel/memory/text.rs)
+observes its 16-byte draft at `0xC23E1E68`. The guest keypad cycles for
+0–9 and # occupy eleven 19-byte rows at `0xC014FEFC`. A/B deletes the
+character under the cursor or the preceding one at the end. Enter commits
+the message. Replacing all 16 characters through panel events left the
+settings NOR write counter unchanged until confirmation.
+
+Use menu 200 for channel properties. In the
+[channel tests](../emulator/thd75-emu/src/panel/memory/tests.rs), entering
+the menu through F, MR and Menu could replace the channel frequency with
+the current VFO tuning. The ordinary list uses event 16, the store list
+17 and Set Property 18. The selected channel is a halfword at
+`0xC23E572E`. The group, name and lockout rows have indices 0, 1 and 2.
+
+| Guest settings address | V1.03 observation |
+| --- | --- |
+| `0xC0C010A0` | Menu 203 holds 30 group numbers, one byte each. `FF` is unlinked. |
+| `0xC0C02000 + 4n` | Byte 0 is `FF` for an empty memory. Bit 0 of byte 1 marks scan lockout. Byte 2 is the group. |
+| `0xC0C04000 + 256 × floor(n / 6) + 40 × (n mod 6)` | First word of the channel record is the receive frequency in Hz. |
+| `0xC0C10000 + 16n` | Name for ordinary memory `n`, up to 16 bytes. |
+
+Regular slots run from 0 to 999. In the flag and frequency tables the
+50 program scan pairs use slots `1000 + 2p` and `1001 + 2p` for lower
+and upper limits. Slot 1100 is Pri. The [scan helpers](../emulator/thd75-emu/src/panel/memory/scan.rs)
+use firmware keys for writes and read the tables for verification.
+
+### Power and time
+
+In V1.03 the [power key](../emulator/thd75-emu/src/power.rs) maps to
+`GP0[1]` on IRQ 42. In an emulated shutdown from Home the debounced press
+starts timer 3. After 101 ticks, task 1 enters state 4. The firmware
+commits 192 bytes at logical settings offset `0x300` and updates the power
+flag at offset `0x01`. It waits in state 5 for release. On the next boot,
+the settings restore both receivers, the active band and the VFO or
+memory selection. The [keypad tests](../emulator/thd75-emu/src/panel/tests.rs)
+also check that holding F toggles the lock at offset `0x10` and that it
+persists across a power cycle.
+
+The [RTC model](../emulator/thd75-emu/src/rtc.rs) uses six packed BCD
+registers at `0x01C23000` through `0x01C23014` in second, minute, hour,
+day, month and year order. Stock V1.03 selects minute interrupts at
+`0x01C23048`. Delivering IRQ 19 at a minute boundary lets the firmware
+redraw the Home clock. The 100 ticks per second used by the emulator
+are a simulation parameter.
+
+### Menu titles and startup inputs
+
+The [V1.03 menu catalog](../emulator/thd75-emu/src/display/catalog.rs)
+reads nine category records at `0xC014C0EC`, their 50 group records
+and 221 title records at `0xC014C1A8`. A 16-byte title record begins
+with a little-endian label index. The English string occupies the first
+20 bytes of the 40-byte record at `0xC000026C + 40 × index`. The guest
+keeps the current title index at `0xC23E207C`. This distinguishes
+repeated labels and identifies a dialog after numeric entry.
+
+The [Boot Program](../emulator/thd75-emu/src/boot.rs) samples bits 5–8
+of `0x01E26048` into `0xFFFF1FFE`. Application-only startup supplies the
+same byte. With factory settings the 16 modeled inputs produce 11
+distinct [settings images](../emulator/thd75-emu/src/startup.rs). The
+selector at `0xC23E5765` controls the title filters at `0xC014BD4A`.
+
+| Input | Selector | Additional titles relative to input 0 |
+| --- | --- | --- |
+| 0–7, 14 | 5–7 or 9–11 | None |
+| 8, 10, 12 | 2–4 | 105, 136, 946 |
+| 9, 11, 13, 15 | 0–1 | 596–599 |
+
+With FM Radio Mode off, input 0 exposes 213 titles. Enabling it adds
+710 independently. A visible title can have a disabled editor. The
+[stock tests](../emulator/thd75-emu/src/stock_tests.rs) compare the
+catalog with the guest's menu walk and exercise both sets of additional
+titles. The modeled inputs have no verified mapping to physical variants.
+
+### Config Data backups
+
+In emulation menu 800 creates a `.d75` under
+`KENWOOD/TH-D75/SETTINGS/DATA/` on the virtual FAT16 card. The file has
+a 256-byte header and `0x50000` bytes of settings, 327,936 bytes in all.
+The [round-trip tests](../emulator/thd75-emu/src/card/config.rs) check
+these file offsets, including the header, on stock V1.03.
+
+| Offset | Observed value |
+| --- | --- |
+| `0x0000`, `0x0008`, `0x0010` | `TH-D75`, `V1.03`, `TH-D75` with `FF` padding between fields |
+| `0x0081` | One uppercase hexadecimal character matching the startup selector |
+| `0x0400`, `0x0428` | Saved tuning for A and B in Hz, each a little-endian u32 |
+| `0x0790`, `0x07C0` | Two 48-byte DR selections. Frequency and offset in Hz at +0 and +4, eight-byte callsign at +23 |
+| `0x117A` | Five PF function codes in menu order 940–944, front PF1–2 then mic PF1–3 |
+| `0x3230`, `0xF850` | Pri slot 1100. First directory byte `FF` when empty, otherwise a little-endian u32 frequency in Hz at `0xF850` |
+| `0x4300` | Channel 012 frequency in Hz, little-endian u32 |
+| `0x101C0` | Start of channel 012 name |
+| `0x2A100` | First imported repeater record. Name and subname at +0 and +16, callsign and gateway at +32 and +40, frequency and offset in Hz at +48 and +52 |
+
+After [menu 812](../emulator/README.md#import-a-repeater-list) imported
+a synthetic list on input 8, both DR selections used the same repeater.
+The observed layout fits three 80-byte entries per 256-byte page.
+For zero-based index `n` in the retained rows, the record starts at
+`0x2A100 + (n / 3) × 256 + (n % 3) × 80`, using integer division. In a
+2,558-row import on input 8, all 1,400 callsign and frequency pairs
+matched the rows marked `TH-D74A` in source order. A separate four-row
+fixture distinguished the three flags on all 16 inputs. Both startup
+paths produced identical exports for each input.
+
+The [single-entry test](../emulator/thd75-emu/src/card/files/tests.rs) found
+that menu 800 exported `FF FF` at +78 and +79 of the first entry where
+the original NOR page held `01 00`. The rest of the page matched.
+Menu 810 on a second virtual radio preserved the exported page, and its
+next backup was byte-identical to the first.
+
+The firmware commits current tuning during export. After storing 145.500
+MHz in channel 020, tuning A to 145.625 MHz and recalling 020, menu 800
+saved 145,500,000 at `0x0400`. On import, the emulator stages the bytes
+in a guest-created file so menu 810 sees its long filename. It checks
+the firmware's restart prompt, then boots from the committed sectors
+with the destination card. These observations
+cover exchanges between emulated V1.03 instances. A hardware sample is
+still needed to verify compatibility with physical radios.
+
+The [disposable check](../emulator/thd75-emu/src/card/config.rs) compares
+the header and payload separately after restoring, restarting and exporting
+again. In virtual tests a change at file offset `0xFF` survived the import
+check and was normalized on export. Setting byte `0x81` to `FF` caused
+the guest to reject the file. The regular memory directory starts at
+file offset `0x2100`. Each of its 1,000 four-byte records starts with
+`FF` for an empty slot. The count excludes the separate priority channel.
+
+For a fresh virtual radio on each [startup input](../emulator/SURVEY.md#startup-inputs),
+`tune:145500 store:012` followed by menu 800 produced 11 distinct files.
+In input order 0–15 the characters at `0x81` were `95A99697204030B1`,
+matching the [factory selector table](../emulator/thd75-emu/src/startup.rs).
+Files with the same character were byte-identical in this test.
+
+The [cross-input tests](../emulator/thd75-emu/src/card/config/backup/tests.rs)
+show why the marker is only a hint. Menu 810 on input 2 accepted an
+input-0 export. The next export changed only `0x81` from ASCII `9` to `A`.
+Input 0 declined that re-export with dialog 21 ("Please use MCP-D75.").
+Input 8 declined the original with dialog 19 ("This file is invalid.").
+Both followed dialog 17 with no settings NOR writes. The emulator does
+not rewrite the marker. These tests establish no physical model mapping.
+
+The [backup inspector](../emulator/thd75-emu/src/card/config/backup.rs)
+reads the following file ranges for regular memories. For a channel
+number `n` from 0 to 999, division rounds down. The offsets include
+the 256-byte file header.
+
+| File offset | Size in bytes | V1.03 virtual export |
+| --- | ---: | --- |
+| `0x11A0` | 30 | Menu 203 group links. Each byte holds 0–29 or `FF` for an empty link |
+| `0x11C0` | 16 | Menu 903 power-on message |
+| `0x2100 + 4*n` | 4 | Band or empty marker, lockout in bit 0 of byte 1, group in byte 2, fourth byte preserved |
+| `0x4100 + 256*(n/6) + 40*(n%6)` | 40 | Channel record beginning with the little-endian frequency in Hz |
+| `0x10100 + 16*n` | 16 | Channel name |
+
+The name and message readers stop at the first zero or the end of the
+field. The 16 bytes left over after six records on each settings page
+are outside a channel copy. The [merge tests](../emulator/thd75-emu/src/card/config/backup/tests.rs)
+check the page boundary between 005 and 006, the final slot and an
+actual virtual menu 810 restore followed by a byte-identical re-export.
+The merged copy retains the base header and all unselected fields.
+
+The [virtual card tests](../emulator/thd75-emu/src/card/files/tests.rs)
+also copy a backup under its guest-created long name onto another
+virtual card. After a menu 820 remount, menu 810 found the file and
+restored a channel that the restarted guest could recall. A short
+alias alone did not produce a visible entry in the earlier restore test.
+
+The [paired PF1 test](../emulator/thd75-emu/src/card/config/preview.rs)
+changes just the front PF1 assignment in each disposable guest's menu
+800 output and restores via menu 810. Both settings and cards matched
+before the key press. After one front PF1 tap, only the decoder-patched
+guest had a new 129,654-byte BMP in `/KENWOOD/TH-D75/CAPTURE/`.
 
 ## RTOS task descriptors and queues
 
@@ -678,7 +873,381 @@ exclude the end offset.
 The middle copy overwrites the Boot Program's former translation table at
 `0x80010000`. Check that table before DSP loading. The emulator lets the
 ARM's startup timer expire or supplies a [simulated reply](../emulator/thd75-emu/src/peer.rs).
-It does not execute C674x instructions.
+In reply mode the emulator
+acknowledges ARM messages through IRQ 29 and completes the
+[outbound UART DMA channels](../emulator/thd75-emu/src/serial.rs)
+through IRQ 11. A synthetic group 0 command `0x90` carries one status byte
+through IRQ 30. At tick 110, the modeled receiver startup
+differs between menu 700 enabled alongside both receivers (mask `0x3800`,
+task 15 state 4) and WFM replacing band B (mask `0x2800`, state 7).
+The receiver mask is read at `0xC23E5D22`.
+
+### DSP reset and initialization
+
+The [startup probe](../emulator/DSP.md) records four ARM writes from
+task 15. On V1.03 the PCs and values are as follows.
+
+| ARM PC | Register address | Value |
+| --- | --- | --- |
+| `0xC00BCDA2` | `0x01C10A3C` | `0` |
+| `0xC00BCDB2` | `0x01C14044` | `0x11800000` |
+| `0xC00BCDC6` | `0x01C10A3C` | `3` |
+| `0xC00BCD24` | `0x01C10A3C` | `0x103` |
+
+The second write selects the first byte of the L2 copy. Starting there,
+the [reset interpreter](../emulator/thd75-emu/src/dsp/reset/prefix.rs)
+follows the stock path to the first compact packet at `0x11820B40`.
+Register A4 holds `0xC20388C0`, corresponding to file offset `0x988C0`.
+The [record parser](../emulator/thd75-emu/src/dsp/reset.rs) reads
+little-endian 32-bit counts and destinations followed by the payload.
+Each record ends on an 8-byte boundary. The count at `0x99630` is zero.
+Of the 84 records, 82 target L2 and two target shared RAM at
+`0x8000B488` and `0x8000B4A0`. The [instruction trace](../emulator/thd75-emu/src/dsp/reset/engine.rs)
+reaches the copy routine at `0x11824AC0` 84 times. At `0x118220C0`
+the entire sequence of 2,503 payload byte writes agrees with the
+parser, including the software-pipelined doubleword transfers.
+
+The following addresses come from interpreting V1.03 with private DSP
+memory and modeled [control registers](../emulator/thd75-emu/src/dsp/reset/engine/control.rs).
+They describe the DSP side only. ARM and DSP task numbers are independent.
+
+| DSP address | Observation |
+| --- | --- |
+| `0x11825F84` | Byte fill writes `0xBE` across `[0x1183D610, 0x1183E5BC)` before later stack use. |
+| `0x11820F10` | First INTMUX read at `0x01800104`. The 12 selectors agree with guest bytes at `0x1183A12C`. INT9 uses event 67. ISTP is `0x1183E800`, IER is `0x0303`. |
+| `0x1181FEA0` | This callback programs L2, L1P and L1D modes 0, 4 and 4. It writes MAR16 through MAR255, setting bit 0 only on MAR17 and MAR194. |
+| `0x1183D224` | Count of seven task records starting at `0x1183A438`, stride `0x4C`. |
+| `0x1183A650` | Ready queue heads at 8-byte intervals. The ready mask at `0x1183A6D8` is `0x1F`. |
+| `0x11815920` | The seven initial frames and ready queues are complete at this callback entry. |
+| `0x11823DC0` | Scheduler entry. The highest ready bit selects a queue, whose first record runs next. |
+| `0x11825D40` | A4 points to the outgoing SP slot. B4 points to the incoming SP slot. |
+| `0x11828A94` | After the restore and trampoline, the branch through B2 selects the task entry. |
+| `0x11821CC0` | The first three tasks enter with A4 pointing to a mailbox, B4 pointing into their stack and A6 equal to `0xFFFFFFFF`. |
+
+The [task builder checks](../emulator/thd75-emu/src/dsp/reset/engine/tasks.rs)
+read each record's priority at `+0x08`, saved SP at `+0x10`, stack size
+at `+0x1C`, stack base at `+0x20`, entry at `+0x28` and queue address
+at `+0x40`. Six stacks contain 1,024 bytes each and one contains 6,144.
+The initial SP sits 72 bytes below the end of its stack. The word at
+`SP + 60` agrees with the record's entry, including the first entry in
+DDR at `0xC2035AE0`.
+
+The [scheduler trace](../emulator/thd75-emu/src/dsp/reset/engine/schedule.rs)
+uses zero-based task indices. At each entry B15 is 64 bytes above the
+original saved SP. When the next task starts, the previous task has
+state 2 at record offset `+0x14` and a stack-resident wait node at
+the address in `+0x18`. The node links to the queue at mailbox
+`+0x38`. Its owner is the suspended task. The new saved frame has
+resume address `0x11822A48` at offsets `+4` and `+48`.
+
+| Task | Priority | Ready mask | Entry | Wait mailbox | Suspended SP |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 4 | `0x1F` | `0x1180F420` | `0x1183A200` | `0x11838168` |
+| 4 | 3 | `0x0F` | `0x11825540` | `0x1183A2B0` | `0x11838988` |
+| 1 | 2 | `0x07` | `0x11825840` | `0x1183A258` | `0x11837D70` |
+| 0 | 1 | `0x03` | `0xC2035AE0` | Still running | — |
+
+Task 0 reaches `0x80002000` through `0xC2037480`. The first setup
+routine at `0x800030C0` writes eight 20-byte records at `0x80009800`,
+each containing the pointer `0x800069C0` and 16 zero bytes. It clears
+bit 7 at `0x80000000`, `0x80000080` and `0x11829C60`. The next routine
+at `0x800034A0` copies 40 bytes from selected fields based at
+`0x80000100` to corresponding offsets from `0x11829CE0`. It also
+rewrites the halfword at `0x11829D00` with mask `0x38C0`. The
+[mailbox setup](../emulator/thd75-emu/src/dsp/reset/engine/mailbox.rs)
+ends at `0x80002060`. The next [configuration routines](../emulator/thd75-emu/src/dsp/reset/engine/config.rs)
+write 2,018 bytes plus 32 stack bytes. These totals count repeated
+writes. In particular, the compact STNDW `0x0874` at `0x80002BE0`
+uses an unscaled offset of eight bytes from A4. Patterned inputs and
+sentinels on both sides of the destination distinguish this from a
+16-byte displacement.
+
+#### First queued message
+
+| DSP address | Observed V1.03 operation |
+| --- | --- |
+| `0x800023A6` | Task 0 supplies a zero status byte on its stack. |
+| `0x80004140` | The wrapper clears 16 bytes, copies the status byte and selects the callback at `0x800055E0`. |
+| `0x80005240` | Builds the 24-byte message at `0x118365FC`. Its two little-endian words are type 0 and the callback address, followed by the 16 payload bytes. |
+| `0x11822700` | Posts to mailbox `0x1183A200`. The first free node is `0x11839260`. Its first eight bytes are list links. |
+| `0x11823A00` | Releases the waiter at mailbox offset `0x38`. The ready mask changes from `0x03` to `0x13`. |
+| `0x11822A48` | Task 2 resumes its interrupted wait, copies the 24 bytes onto its stack and returns the node to the free list. |
+| `0x1180F920` | Writes the callback and 16 payload bytes to `0x80009800`. The write index and count advance to one. The read index stays zero. |
+| `0x1180F46C` | Task 2 waits again. Task 0 resumes and returns from shared startup to `0xC2035AEC`. |
+
+The [post checks](../emulator/thd75-emu/src/dsp/reset/engine/post.rs)
+follow both copies and the restored registers. The 20-byte ring row
+holds a callback pointer in its first word. Only a later dispatch
+replaces that pointer with a header in the separate ARM-facing mailbox.
+
+#### DSP resource checks
+
+The [resource checks](../emulator/thd75-emu/src/dsp/reset/engine/resources.rs)
+read two further regions copied by the ARM. The inputs have different
+provenance.
+
+- At `0x1181FD60`, the DSP compares the first 16 bytes of the
+  [voice database](#voice-prompt-database-data_0160) at `0xC2A00000`
+  against `0x1183D438`, then the next eight against `0x1183D508`.
+  It reads the low halfword of the count at offset `0x20`. On V1.03
+  it stores 749 at `0x1183EB44` and leaves `0x80000119` at zero.
+  Identity failure or a count of at least `0x7F0` gives status 1.
+  A version mismatch gives status 2. Both failures store `0xFFFF`
+  in place of the count.
+- The ARM routine at `0xC006D024` copies 192 KiB from NOR
+  `0x60700000` to `0xC3B00000`. No V1.03 updater section covers
+  this source. The [emulator](../emulator/thd75-emu/src/startup.rs)
+  models erased flash. At `0x1181C860` the DSP compares the last
+  16 bytes at `0xC3B2FFF0` with the AMBE identity at `0x1183D418`.
+  The erased data fails that check. The DSP writes `0x01` at
+  `0x80000118` and skips the resource copy.
+- A separate test supplies **only a synthetic footer** using the
+  identity and version constants already in the DSP image. The version
+  at `0xC3B2FFE0` matches the 16 bytes at `0x1183D428`. The DSP sets
+  bit 7 at `0x1181CA04` and enters `0x11828340` with source
+  `0xC3B00000`, destination `0xC2000000` and length `0x28000`.
+  The test ends before the first byte of the copy. The physical
+  resource and its behavior remain unverified.
+
+#### DDR callback dispatch
+
+After the resource checks return to task 0 at `0xC2035AF4`, the
+[startup trace](../emulator/thd75-emu/src/dsp/reset/engine/ddr.rs)
+continues through `0xC20372C0` to `0x80008BC0`. Two 32-byte posts
+to `0x1183A258` wake task 1 in turn. Both carry argument 2. The
+second post reuses the stack record at `0x11836624` and changes
+only the first word. The receiver copies all 32 bytes each time.
+
+| Type | Node | Action |
+| --- | --- | --- |
+| 6 | `0x118394E0` | Store the table address `0xC2039FD0` at `0xC2035058`, wait again and resume the sender. |
+| 0 | `0x11839508` | Load slot zero through the installed pointer and branch through A3 at `0xC20384B8`. |
+
+On stock V1.03 the uninterrupted trace stops at `0xC2037EA0`, before
+the first callback instruction. Changing slot zero in a test changes
+the destination. The interpreter permits one aligned word at
+`0xC2035058` to be written in DDR. It omits asynchronous interrupts
+and cache timing from this trace.
+
+#### INT8 completion experiment
+
+The [interrupt probe](../emulator/thd75-emu/src/dsp/reset/engine/interrupt.rs)
+starts from a copy of the state at `0xC2035AF4`. The original type 0
+message is already in the outgoing ring. The probe supplies entry
+addresses for the countdown setup at `0xC2035B04`, the output pointers
+at `0xC2035D24` and the task epilogue at `0xC2035E50`. It executes
+the [registration instructions](../emulator/thd75-emu/src/dsp/reset/engine/registration.rs)
+that pass the callback through the stack and store it at `0x1182C670`.
+It skips the intervening worker and hardware setup, assuming the
+skipped instructions preserve B17.
+
+The probe supplies one EDMA completion at a time just before the task
+exit routine at `0x11823D00`. It leaves the task paused between events.
+The following steps run in firmware.
+
+1. With event 8 routed to INT8, the [vector](../emulator/thd75-emu/src/dsp/reset/engine/interrupt/vector.rs)
+   at `0x1183E900` leads to `0x11827860`. The handler reads bit 0
+   at `0x01C02268` (IPR), acknowledges it at `0x01C02270` (ICR)
+   and calls `0x118283A0` through the registered pointer.
+2. The callback queues software interrupt `0x1183A368` at priority 3.
+   The dispatcher calls `0x118149A0` while task scheduling is locked.
+   The first five events decrement the counter at `0x11834567` and
+   return through IRP. The sixth brings it to zero and clears the
+   gate at `0x11834565`. A test that changes the initial count to
+   three reaches the same path on the third event.
+3. A type 0 post queues `0x80005B20`. The halfword at `0x01C04014`
+   (LINK) selects the [input buffer](../emulator/thd75-emu/src/dsp/reset/engine/interrupt/buffers.rs).
+   Values `0x4400` and `0x4440` select `0x1182CBB8` and `0x1182C978`
+   respectively. For each of 24 rows, the six successive input words
+   go to lanes 0, 2, 4, 1, 3 and 5. Each lane holds 24 words, starting
+   at `0x1182CDF8` with a stride of 96 bytes.
+4. Execution reaches the service call at `0x11814C18`. It queues a
+   type 1 message containing `0x800069C0`. At the return address
+   `0x11814C1C`, mailbox `0x1183A200` holds two 24-byte messages
+   in nodes `0x11839280` and `0x118392A0`. Task 2 is ready but
+   scheduling remains locked. The first ring entry is still pending.
+
+This experiment ends before publication. It supplies the pending bit
+and link register without simulating DMA transfers or their timing.
+
+#### Isolated publication
+
+The [service probe](../emulator/thd75-emu/src/dsp/reset/engine/service.rs)
+uses a fresh copy of the state at `0xC2035AF4`, with scheduling unlocked.
+It sets the PC to `0x11814C18` with the existing queue, memory and
+registers. The call reaches `0x80004640` through `0x11829940` and
+posts type 1 to the same mailbox. Task 2 resumes and calls the queued
+builder through A5 at `0x1180F7A4`. It copies the payload, writes
+the sequence from `0x800098A0`, increments the sequence and sets
+bit 7 of the packet at `0x80000080`. It writes 4 to CHIPSIG
+(`0x01C14174`) and CHIPSIG_CLR (`0x01C14178`) in that order.
+The pending count returns to zero.
+
+The stock packet begins `80 80 00 01 00` and ends with 15 zero bytes.
+All 20 bytes match the modeled reply. The service leaves `0x80000118`
+at `0x01`. The ARM peer separately supplies `0x80` there. The
+uninterrupted trace has yet to reach the service trigger.
+
+#### ARM startup replay
+
+The [V1.03 replay tests](../emulator/thd75-emu/src/peer/tests/dsp.rs)
+present the published packet and the separate AMBE byte to a fresh ARM
+guest with boot input 0. They supply IRQ 30 and the sample transfers.
+From application reset completion through the notification, the ARM
+makes no write to CHIPSIG at `0x01C14174`. The adjacent CHIPSIG_CLR
+is a separate register.
+
+With voice status `0x00` at `0x80000119`, all five cases below cancel
+timer `0x56` and advance state `0xC23E455A` from 1 to 2. After 16 samples,
+task 15 calls `0xC00D5644` with event 9 in R0 and the result in R1.
+The first six outgoing ARM messages are identical in all five cases.
+
+| AMBE byte at `0x80000118` | Packet status at `0x80000084` | Event 9 result | Settings NOR programs |
+| --- | --- | ---: | ---: |
+| `0x01` from the probe | 0 | 127 | 3 |
+| `0x80` from the modeled peer | 0 | 0 | 0 |
+| `0x81` | 0 | 0 | 3 |
+| `0x00` | 0 | 127 | 0 |
+| `0x80` | 1 | 127 | 0 |
+
+On fresh defaults, both `0x01` and `0x81` record 1 at `0xC0C4E3EE`
+before sampling starts. The guest issues 141 bus writes. Only the tag
+at `0x600C0052` (`3F E3`) and byte `0x600C29EE` (`01`) change in the
+virtual settings NOR. Replaying `0x01` or `0x80` on the next boot
+retains the recorded byte with no further programs.
+
+With AMBE byte `0x80` and packet status zero, changing the adjacent
+voice status to 1 or 2 takes task 15 into a branch to itself at
+`0xC00D58B0` before timer cancellation. The test stops on the second
+visit. The guest and all settings changes are discarded after each run.
+
+### DSP mailbox headers
+
+Separate [interpreter calls](../emulator/thd75-emu/src/dsp/reset/engine/builders.rs)
+start at the following V1.03 addresses. Each routine writes the group
+in the low nibble of `0x80000080`, the command at `+1` and the length
+at `+3`. The upper nibble, sequence at `+2` and payload at `+4` stay
+untouched. Paired addresses correspond to groups 4 and 5 respectively.
+
+| Entry | Group | Command | Payload bytes |
+| --- | --- | --- | --- |
+| `0x800055E0` | 0 | `0x80` | 1 |
+| `0x80005B20` | 0 | `0x90` | 1 |
+| `0x80005B60` | 0 | `0x92` | 2 |
+| `0x80005560` | 1 | `0x90` | 1 |
+| `0x80006760` | 3 | `0x91` | 4 |
+| `0x80006560`, `0x800066A0` | 4, 5 | `0x90` | 1 |
+| `0x800060A0`, `0x800060E0` | 4, 5 | `0xA0` | 1 |
+| `0x80005CE0`, `0x80005D20` | 4, 5 | `0xA2` | 0 |
+| `0x80005E60`, `0x80005EA0` | 4, 5 | `0xA4` | 1 |
+
+These calls establish header contents in isolation. The
+[first queued message](#first-queued-message) and
+[publication experiment](#isolated-publication) exercise the first
+builder with its caller. See the [runtime model](../emulator/DSP.md#runtime-message-headers)
+for how the emulator combines these fields with simulated events.
+
+### Receive inputs
+
+The [receiver model](../emulator/thd75-emu/src/reception.rs) supplies
+noise on ADC channels 6 and 7 and signal strength on 8 and 9 via DMA
+and IRQ 76. For an exact match in Hz it supplies the selected level.
+For other frequencies the level is zero. Noise is modeled as
+`max(127 − level, 0)`. Four sampling interrupts per tick and the level
+scale are simulation choices. The firmware filters these inputs and
+controls squelch and scan timing.
+
+| Observation | Band A | Band B |
+| --- | --- | --- |
+| Live receiver frequency (Hz, u32) | `0xC23E4E78` | `0xC23E4E9C` |
+| Squelch state (byte ≥ 3 when open) | `0xC23E4744` | `0xC23E4754` |
+| Scan mode (byte) | `0xC23E2046` | `0xC23E2056` |
+
+Before the initial receiver transaction completes, the emulator reports
+the panel targets at `0xC23E3700` and `0xC23E3728`. The live records
+can still contain intermediate values at the first Home frame.
+
+Observed scan modes are 0 for off, 1 for band, 2 for program, 3 for MHz,
+4 for memory, 5 for call and 7 for linked groups. Bit 4 marks descending
+direction. The guest can leave that bit set while idle. In the
+[group scan replay](../emulator/scenarios/group-scan.txt), reversing
+mode 7 produced `0x17`. With group 0 linked only in slot 29 of menu 203,
+V1.03 entered ordinary memory scan. With slot 28 alone it entered mode 7.
+Menu 134 controls Priority Scan separately. During a
+[priority check](../emulator/scenarios/priority.txt), V1.03 can retune
+receiver B before the front-panel frequency at `0xC23E3728` changes.
+The [receiver tests](../emulator/thd75-emu/src/reception/tests.rs)
+check for the return to the original frequency after the carrier clears.
+
+The ARM routine at `0xC00A749E` unpacks ADC samples into 32-bit slots
+at `0xC23E41E4`. The IC2029 schematic in the TH-D75 service manual
+(RA096 Rev.001) maps channel 1 to VBAT, 4 to `CHG_TH`, 8 and 9 to the
+A/B meters and 10 to VDCIN. On a fresh virtual radio, 120 gave a full battery
+indicator and 170 could produce a charge warning. These values are
+uncalibrated. The [peer](../emulator/thd75-emu/src/peer.rs) samples the
+guest's stored values after DMA.
+
+The ARM publishes receive tone requests at `0x80000C04` for band A and
+`0x80001004` for band B. The first two bytes are mode and code. Tests
+with key 8 on a fresh guest observed `(1, 8)` for CTCSS and `(2, 0)`
+for DCS. These bytes report the request independently of tone detection.
+
+The DSP image contains two consecutive tone tables. File offset `0x48E40`
+(shared address `0x80008E40`) holds 104 little-endian 32-bit words. Each
+contains a 23-bit value whose low nine bits match the corresponding octal
+DCS label at ARM address `0xC00057C8 + 40 × index`. All 104 words
+have zero remainder on binary polynomial division by `0xC75`.
+File offset `0x48FE0`
+(shared address `0x80008FE0`) holds 50 little-endian 16-bit frequencies
+in tenths of a Hz. These agree with the CTCSS labels at
+`0xC0004FF8 + 40 × index`. Index 8 gives 88.5 Hz and DCS index 0 gives
+023. The [host audio detector](../emulator/DSP.md#try-the-tone-gate)
+uses both tables. Native DSP audio processing remains unmodeled.
+
+The [recording monitor](../emulator/DSP.md#monitor-a-recording)
+combines detected tones with the firmware's tuning, mode, call and
+squelch state every 10 ms. Its WAV samples come from the local input.
+The guest never receives encoded speech.
+
+### UART inputs and controller status
+
+The [UART input model](../emulator/thd75-emu/src/serial/input.rs)
+raises IRQ 25 for UART0 and IRQ 53 for UART1. In V1.03 the handler at
+`0xC00EFD48` fills separate 1,024-byte rings. The consumer at
+`0xC00EFEDA` advances the read indices. Tests check ring wrap and byte
+counts. These events exercise ARM handlers without establishing physical
+timing, an external protocol or DSP behavior.
+
+Enabling menu 930 starts an internal controller on UART2
+(`0x01D0D000`). V1.03 requests PSC1 module 13 and transmits on DMA
+channel 31. The [fixture](../emulator/thd75-emu/src/serial/controller.rs)
+answers in memory via IRQ 61. The [Home comparison](../emulator/PANEL.md#comparing-home-displays)
+uses the guest-rendered connection indicator. The public UART byte
+counters still refer to UART0 and UART1.
+
+For shutdown and reconnection, the guest needs both the timer 5 wakeup
+on IRQ 79 and elapsed time on its 64-bit counter at `0x01F0D010`.
+The emulator latches both words on the low read. It uses the guest
+divisor of `0x16A80` counts per millisecond and also advances on reads
+so busy waits can finish between ticks.
+
+### GPS input over the emulated UART
+
+The [GPS model](../emulator/thd75-emu/src/serial/gps.rs) sends stationary
+fixes or loss of fix to UART1. Task 17 handles DLE framing at
+`0xC00A7F24`. Command `0xD3` passes the sentence to task 16. In the
+working sequence RMC, GGA and GSA precede GSV, which triggers batch
+processing at `0xC004D084`. Sending plain NMEA alone did not produce a
+position in these tests. The fixed sky view and reserved bytes are
+synthetic inputs.
+
+The RMC handler at `0xC004D7D2` populates the record at `0xC23E5474`.
+Latitude and longitude start at offsets 6 and 10. Each contains degrees,
+minutes and a little-endian halfword of ten-thousandths of a minute.
+The low two bits of byte 14 equal 1 for a valid fix. Bits 2 and 3 mark
+south and west. Time conversion uses the quarter-hour index at
+`0xC0C01083`, with 56 representing UTC. The [clock tests](../emulator/thd75-emu/src/rtc.rs)
+cover crossing a date boundary when generating the UTC timestamp.
 
 ## References and prior work
 

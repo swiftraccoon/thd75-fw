@@ -11,9 +11,20 @@ use unicorn_engine::{HookType, Prot, RegisterARM as Arm};
 use crate::machine::{Cpu, current, hook, num, run, watch, word};
 use crate::{card, irq, mic, peer};
 
-const DSP: u64 = 0x60e0_0000;
-const RTC: u64 = 0x01c2_3000;
-const GPIO: u64 = 0x01e2_6098;
+// For the two receive paths, GPIO inputs 0.13 and 0.15 signal ready to
+// V1.03 task 15 (0xC00D45FE). TIMER2 compare 2 drives the settling sequence.
+pub(crate) const GPIO_IN: u64 = 0x01e2_6020;
+const RX_READY: u32 = (1 << 13) | (1 << 15);
+const TIMER2_COUNTER: u64 = 0x01f0_c010;
+const TIMER2_COMPARE: u64 = 0x01f0_c068;
+// Task 15 sets these bits at 0xC00D5618 and clears them via 0xC00D5644.
+const RX_PENDING: u64 = 0xc23e_5d22;
+const BAND_A: u32 = 1 << 11;
+const BAND_A_B: u32 = BAND_A | (1 << 12);
+const BROADCAST_FM: u32 = 1 << 13;
+
+pub(crate) const DSP: u64 = 0x60e0_0000;
+pub(crate) const GPIO: u64 = 0x01e2_6098;
 pub(crate) const CARD_PIN: u64 = 0x01e2_60c0;
 const KEY_LATCH: u64 = GPIO + 20;
 const KEY_BIT: u32 = 128;
@@ -22,8 +33,12 @@ pub(crate) const FS_STATE: u64 = 0xc23e_5b39;
 const UI: u64 = 0xc23e_590c;
 const SLEEP: u64 = 0xc00b_ea1a;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Devices {
+    pub(crate) signals: std::collections::BTreeMap<u32, u8>,
+    pub(crate) station_info: std::collections::BTreeMap<u32, (String, crate::Tone)>,
+    pub(crate) signal_schedule: std::collections::BTreeMap<(u32, u32), crate::Station>,
+    pub(crate) settle_until: u32,
     pub(crate) card: card::Card,
     pub(crate) peer: peer::Peer,
     pub(crate) mic: mic::Mic,
@@ -31,15 +46,25 @@ pub(crate) struct Devices {
     #[cfg(test)]
     pub(crate) irq_counts: std::collections::BTreeMap<u32, u32>,
     pub(crate) ticks: u32,
+    pub(crate) rtc_phase: Option<u32>,
     pub(crate) dsp_timeouts: u32,
     pub(crate) key_irqs: u32,
     dsp_copied: bool,
+    pub(crate) dsp_writes: Vec<crate::dsp::Write>,
     events: Vec<(u32, u32, u32)>,
     expiry: Option<(u32, u32, u32)>,
     keyboard_ready: bool,
     scans: VecDeque<u8>,
     requests: Vec<(u32, u32)>,
     latch_cleared: bool,
+    pub(crate) bank0: Edges,
+    pub(crate) bank6: Edges,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Edges {
+    pub(crate) rising: u32,
+    pub(crate) falling: u32,
 }
 
 /// Supply peripherals at the scheduler's first App entry.
@@ -47,25 +72,15 @@ pub(crate) fn install(cpu: &mut Cpu<'_>, dsp: &[u8], disk: Option<Vec<u8>>) -> R
     ensure!(dsp.len() == 0x10_0000, "unexpected DSP image size");
     cpu.mem_map(DSP, dsp.len() as u64, Prot::READ)?;
     cpu.mem_write(DSP, dsp)?;
+    crate::dsp::observe(cpu)?;
     card::install(cpu, disk)?;
     irq::install(cpu)?;
-    // Fixed BCD clock for reproducible display and filesystem timestamps.
-    cpu.mem_write(RTC + 0x44, &[2])?;
-    for (offset, value) in [
-        (0, 0x58),
-        (4, 0x21),
-        (8, 0x13),
-        (12, 0x14),
-        (16, 0x12),
-        (20, 0x26),
-    ] {
-        word(cpu, RTC + offset, value)?;
-    }
+    install_edges(cpu, GPIO_IN)?;
+    install_edges(cpu, GPIO)?;
+    crate::rtc::initialize(cpu)?;
     for address in [
         0x01e2_7120,
         0x01c1_0120,
-        GPIO + 8,
-        GPIO + 16,
         CARD_PIN + 8,
         CARD_PIN + 16,
         KEY_LATCH,
@@ -139,16 +154,58 @@ pub(crate) fn install(cpu: &mut Cpu<'_>, dsp: &[u8], disk: Option<Vec<u8>>) -> R
     Ok(())
 }
 
+/// The power and menu-cancel inputs share bank 0. Likewise the keypad
+/// and encoder independently arm edges on bank 6. A write of
+/// one sets or clears only those pins. Unicorn commits the raw write after
+/// its callback, so return the accumulated masks when the ARM reads them.
+fn install_edges(cpu: &mut Cpu<'_>, base: u64) -> Result<()> {
+    let _ = hook(
+        cpu,
+        HookType::MEM_READ | HookType::MEM_WRITE,
+        base + 4,
+        base + 16,
+        move |cpu, op, address, width, value| {
+            let offset = address - base;
+            ensure!(
+                width == 4 && offset.is_multiple_of(4),
+                "invalid GPIO edge register"
+            );
+            let devices = &mut cpu.get_data_mut().devices;
+            let edges = if base == GPIO_IN {
+                &mut devices.bank0
+            } else {
+                &mut devices.bank6
+            };
+            let mask = if offset <= 8 {
+                &mut edges.rising
+            } else {
+                &mut edges.falling
+            };
+            if op == unicorn_engine::MemType::READ {
+                let enabled = *mask;
+                word(cpu, address, enabled)?;
+            } else if matches!(offset, 4 | 12) {
+                *mask |= u32::try_from(value)?;
+            } else {
+                *mask &= !u32::try_from(value)?;
+            }
+            Ok(())
+        },
+    )?;
+    Ok(())
+}
+
 fn external(cpu: &mut Cpu<'_>, address: u64, value: u32) -> Result<()> {
     match address {
         0x01e2_7120 | 0x01c1_0120 => {
             let base = address - 0x120;
-            let modules = if address == 0x01e2_7120 {
-                [12, 18]
+            // V1.03 requests PSC1 module 13 before initializing UART2.
+            let modules: &[u64] = if address == 0x01e2_7120 {
+                &[12, 13, 18]
             } else {
-                [9, 15]
+                &[9, 15]
             };
-            for module in modules {
+            for &module in modules {
                 let requested = num(cpu, base + 0xa00 + 4 * module, 4)? & 63;
                 ensure!(
                     matches!(requested, 0 | 2 | 3),
@@ -158,11 +215,12 @@ fn external(cpu: &mut Cpu<'_>, address: u64, value: u32) -> Result<()> {
             }
         }
         KEY_LATCH => {
-            let devices = &mut cpu.get_data_mut().devices;
             ensure!(
-                value == KEY_BIT && !devices.latch_cleared,
-                "unexpected keyboard latch clear"
+                num(cpu, KEY_LATCH, 4)? == value,
+                "wrong bank 6 interrupt latch"
             );
+            let devices = &mut cpu.get_data_mut().devices;
+            ensure!(!devices.latch_cleared, "duplicate bank 6 latch clear");
             devices.latch_cleared = true;
         }
         _ => {
@@ -176,11 +234,7 @@ fn external(cpu: &mut Cpu<'_>, address: u64, value: u32) -> Result<()> {
 /// Verify the three ARM copies before the guest reuses DSP shared memory.
 fn check_dsp(cpu: &mut Cpu<'_>) -> Result<()> {
     ensure!(current(cpu)? == 15, "DSP copy outside task 15");
-    for (destination, offset, length) in [
-        (0x1180_0000, 0, 0x40000),
-        (0x8000_0000, 0x40000, 0x20000),
-        (0xc200_0000, 0x60000, 0xa0000),
-    ] {
+    for (destination, offset, length) in crate::dsp::COPIES {
         ensure!(
             cpu.mem_read_as_vec(destination, length)?
                 == cpu.mem_read_as_vec(DSP + offset, length)?,
@@ -314,15 +368,63 @@ pub(crate) fn start(cpu: &mut Cpu<'_>, factory: bool, reply: bool) -> Result<()>
         "home screen missing at tick 110"
     );
     if reply {
-        peer::finish(cpu)?;
+        // Menu 700 adds FM to A+B (0x3800). Tuning B to WFM replaces
+        // the second receiver (0x2800) and changes the startup exchange.
+        let receivers = num(cpu, RX_PENDING, 2)? & (BAND_A_B | BROADCAST_FM);
+        peer::finish(cpu, receivers == (BAND_A | BROADCAST_FM))?;
     }
     Ok(())
+}
+
+/// Deliver a receiver timer match with the guest's programmed deadline.
+pub(crate) fn compare(cpu: &mut Cpu<'_>) -> Result<()> {
+    word(cpu, GPIO_IN, num(cpu, GPIO_IN, 4)? | RX_READY)?;
+    word(cpu, TIMER2_COUNTER, num(cpu, TIMER2_COMPARE, 4)?)?;
+    irq::deliver(cpu, 76)?;
+    if !cpu.get_data().devices.peer.receivers_ready && num(cpu, RX_PENDING, 2)? & BAND_A_B == 0 {
+        cpu.get_data_mut().devices.peer.receivers_ready = true;
+    }
+    Ok(())
+}
+
+/// Advance receiver work until the guest finishes tuning and updates the LCD.
+/// The firmware owns the deadlines and flags.
+pub(crate) fn settle(cpu: &mut Cpu<'_>) -> Result<()> {
+    if !crate::serial::active(cpu) {
+        return Ok(());
+    }
+    let mut compares = 0;
+    let mut ticks = 0;
+    loop {
+        let pending = num(cpu, RX_PENDING, 2)?;
+        if pending & BAND_A_B != 0 {
+            // Both receivers take 16 compares at startup. Subsequent retunes
+            // normally finish in 5–7. Bound a stalled peripheral or modified guest.
+            ensure!(
+                compares < 48,
+                "receiver did not settle within 48 comparisons"
+            );
+            if crate::reception::active(cpu)? {
+                mic::drain(cpu, 255)?;
+            }
+            compare(cpu)?;
+            compares += 1;
+        } else if pending & BROADCAST_FM != 0 {
+            // WFM uses a system timer. Let the guest complete its wait
+            // before another numeric entry can become a panel shortcut.
+            ensure!(ticks < 120, "broadcast FM did not settle within 120 ticks");
+            irq::advance(cpu, 1)?;
+            ticks += 1;
+        } else {
+            return Ok(());
+        }
+    }
 }
 
 fn key_line_ready(cpu: &Cpu<'_>) -> Result<()> {
     ensure!(
         num(cpu, GPIO, 4)? & KEY_BIT != 0
-            && num(cpu, GPIO + 12, 4)? & KEY_BIT != 0
+            && cpu.get_data().devices.bank6.falling & KEY_BIT != 0
             && cpu.get_data().devices.scans.is_empty(),
         "keyboard FIFO or GPIO not ready"
     );
@@ -331,25 +433,93 @@ fn key_line_ready(cpu: &Cpu<'_>) -> Result<()> {
 
 /// Send one active-low GPIO edge and supply a press and release over I²C.
 pub(crate) fn scan(cpu: &mut Cpu<'_>, key: u8) -> Result<()> {
+    hold(cpu, key, 0)
+}
+
+pub(crate) fn hold(cpu: &mut Cpu<'_>, key: u8, ticks: u16) -> Result<()> {
     ensure!(key < 0x70, "invalid key scan {key:#x}");
+    if ticks == 0 {
+        return transitions(cpu, key, Some(key | 0x80));
+    }
+    transitions(cpu, key, None)?;
+    key_interval(cpu, ticks)?;
+    transitions(cpu, key | 0x80, None)
+}
+
+// Each pair of scan codes arrives in one keyboard interrupt. Reverse the
+// release order so the first contact stays closed around the second.
+pub(crate) fn chord(cpu: &mut Cpu<'_>, first: u8, second: u8, ticks: u16) -> Result<()> {
+    transitions(cpu, first, Some(second))?;
+    key_interval(cpu, ticks)?;
+    transitions(cpu, second | 0x80, Some(first | 0x80))
+}
+
+fn key_interval(cpu: &mut Cpu<'_>, ticks: u16) -> Result<()> {
+    for _ in 0..ticks {
+        settle(cpu)?;
+        irq::advance(cpu, 1)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn front_interrupt(cpu: &mut Cpu<'_>, bit: u32) -> Result<()> {
+    ensure!(num(cpu, KEY_LATCH, 4)? == 0, "busy bank 6 interrupt latch");
+    cpu.get_data_mut().devices.latch_cleared = false;
+    word(cpu, KEY_LATCH, bit)?;
+    irq::deliver(cpu, irq::KEY)?;
+    ensure!(
+        cpu.get_data().devices.latch_cleared,
+        "bank 6 interrupt latch still set"
+    );
+    word(cpu, KEY_LATCH, 0)
+}
+
+// The keyboard controller also reports a completed light transition.
+// V1.03 dispatches status bit 3 at 0xC00BEFDC and consumes register
+// 0x7B bit 2 at 0xC00BF19C. An outstanding transfer would leave the
+// shutdown task waiting for the controller after storage has flushed.
+pub(crate) fn acknowledge_light(cpu: &mut Cpu<'_>) -> Result<()> {
+    const LIGHT_STATUS: u64 = 0xc23e_4cd0;
+    if num(cpu, LIGHT_STATUS, 4)? & 0x1_0000 == 0 {
+        return Ok(());
+    }
     key_line_ready(cpu)?;
     let devices = &mut cpu.get_data_mut().devices;
-    devices.latch_cleared = false;
+    devices.requests.clear();
+    devices.scans.extend([8, 4]);
+    let levels = num(cpu, GPIO, 4)?;
+    word(cpu, GPIO, levels & !KEY_BIT)?;
+    front_interrupt(cpu, KEY_BIT)?;
+    key_line_ready(cpu)?;
+    ensure!(
+        cpu.get_data().devices.requests == [(0x91, 1), (0x7b, 1)],
+        "unexpected light completion sequence"
+    );
+    Ok(())
+}
+
+fn transitions(cpu: &mut Cpu<'_>, first: u8, second: Option<u8>) -> Result<()> {
+    key_line_ready(cpu)?;
+    let devices = &mut cpu.get_data_mut().devices;
     devices.requests.clear();
     devices
         .scans
-        .extend([0x40, 4, key, 0x7f, 0x7f, 0x7f, 0x7f, key | 0x80, 0x7f]);
+        .extend([0x40, 4, first, 0x7f, 0x7f, 0x7f, 0x7f]);
+    devices.scans.extend(second);
+    devices.scans.push_back(0x7f);
     let levels = num(cpu, GPIO, 4)?;
     word(cpu, GPIO, levels & !KEY_BIT)?;
-    word(cpu, KEY_LATCH, KEY_BIT)?;
-    irq::deliver(cpu, irq::KEY)?;
-    word(cpu, KEY_LATCH, 0)?;
+    front_interrupt(cpu, KEY_BIT)?;
     key_line_ready(cpu)?;
     let devices = &mut cpu.get_data_mut().devices;
-    ensure!(devices.latch_cleared, "keyboard interrupt latch still set");
+    let expected = [(0x91, 1), (7, 1), (0x10, 1), (11, 4), (0x10, 1), (0x10, 1)];
     ensure!(
-        devices.requests == [(0x91, 1), (7, 1), (0x10, 1), (11, 4), (0x10, 1), (0x10, 1)],
-        "unexpected keyboard I2C sequence"
+        devices.requests
+            == expected
+                .get(..5 + usize::from(second.is_some()))
+                .context("invalid keyboard sequence length")?,
+        "unexpected keyboard I2C sequence {:?}",
+        devices.requests
     );
     devices.key_irqs = devices
         .key_irqs

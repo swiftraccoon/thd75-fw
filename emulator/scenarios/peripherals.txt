@@ -1,0 +1,17 @@
+// Reply mode, factory defaults. Watch the guest fix and valid flag.
+battery:120
+gps:40101222:-76222333
+lab
+gps-lost
+lab
+// The guest sends the CTCSS request on the second TONE press.
+signal:144000:128
+tone
+tone
+wait:10
+lab
+// Give menu 922 time to redraw. Set raw VBAT before simulating signals.
+select:922
+enter
+wait:120
+lab

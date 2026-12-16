@@ -1,0 +1,26 @@
+// Start in reply mode on a fresh guest. Coordinates are signed millionths.
+station:5:144000000:128:c8:Ridge
+waypoint:5:40100000:-76200000
+waypoint:50:40101000:-76200000
+waypoint:85:lost
+wait:15
+tone
+tone
+wait:15
+expect:gps:on
+expect:level:A:128
+expect:tone:A:on
+lab
+// Replace the tone and keep the same carrier strength.
+station:5:144000000:128:c9:Ridge
+wait:30
+expect:squelch:A:on
+expect:tone:A:off
+lab
+// DCS index 0 is the factory selection after CTCSS.
+tone
+station:5:144000000:128:d0:Ridge
+wait:35
+expect:gps:off
+expect:tone:A:on
+lab

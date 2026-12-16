@@ -1,21 +1,29 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! A synthetic, single-partition FAT16 card. The guest manages its filesystem.
+//! The guest manages a synthetic FAT16 card while mounted. Imports
+//! replace the ejected media after a checked write on an independent copy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
 use unicorn_engine::RegisterARM as Arm;
 
 use crate::machine::{Cpu, num, watch};
 
+mod config;
+mod fat;
+mod files;
 mod remount;
+pub use config::{BackupSelection, BackupTrial, ConfigReport, DrSelection, VirtualBackup};
+pub(crate) use config::{Transfer, config_key, restart_prompt};
+pub use files::{SdEntry, SdRestoreError};
 pub(crate) use remount::remount;
 
 const SECTOR: usize = 512;
 const START: usize = 2048;
 const COUNT: usize = 65_536;
+pub(crate) const CAPACITY: usize = SECTOR * (START + COUNT);
 const FAT_SECTORS: usize = 64;
 const ROOT: usize = START + 1 + 2 * FAT_SECTORS;
 const DATA: usize = ROOT + 32;
@@ -25,12 +33,15 @@ const GEOMETRY: u64 = 0xc00f_e84c;
 const READ: u64 = 0xc00f_e524;
 const WRITE: u64 = 0xc00f_e654;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Card {
     pub(crate) disk: Vec<u8>,
+    /// At least one sector changed since the last successful checkpoint.
+    pub(crate) dirty: bool,
     pub(crate) identifications: usize,
     pub(crate) confirmation: Option<u32>,
     latch_cleared: bool,
+    pub(crate) transfer: Transfer,
 }
 
 /// Format one sector at a time. All offsets into a sector are fixed by
@@ -43,7 +54,7 @@ fn sector_mut(disk: &mut [u8], lba: usize) -> Result<&mut [u8; SECTOR]> {
 }
 
 fn blank() -> Result<Vec<u8>> {
-    let mut disk = vec![0; SECTOR * (START + COUNT)];
+    let mut disk = vec![0; CAPACITY];
     let start = u32::try_from(START)?.to_le_bytes();
     let count = u32::try_from(COUNT)?.to_le_bytes();
     // MBR with one FAT16 partition starting at LBA 2048.
@@ -79,10 +90,7 @@ fn blank() -> Result<Vec<u8>> {
 
 pub(crate) fn install(cpu: &mut Cpu<'_>, disk: Option<Vec<u8>>) -> Result<()> {
     let disk = disk.map_or_else(blank, Ok)?;
-    ensure!(
-        disk.len() == SECTOR * (START + COUNT),
-        "unexpected SD card size"
-    );
+    ensure!(disk.len() == CAPACITY, "unexpected SD card size");
     cpu.get_data_mut().devices.card.disk = disk;
     remount::observe(cpu)?;
     for address in [IDENTIFY, GEOMETRY, READ, WRITE] {
@@ -92,7 +100,7 @@ pub(crate) fn install(cpu: &mut Cpu<'_>, disk: Option<Vec<u8>>) -> Result<()> {
 }
 
 /// Only the four physical drive routines return directly to the caller.
-/// The guest owns the filesystem and performs all directory and FAT updates.
+/// The guest owns directory and FAT updates while the card is mounted.
 fn transfer(cpu: &mut Cpu<'_>, address: u64) -> Result<()> {
     ensure!(cpu.reg_read(Arm::R0)? == 0, "unexpected SD drive");
     let bytes = match address {
@@ -152,13 +160,10 @@ fn sectors(cpu: &mut Cpu<'_>, address: u64) -> Result<usize> {
             "SD write outside partition"
         );
         let bytes = cpu.mem_read_as_vec(ptr, len)?;
-        cpu.get_data_mut()
-            .devices
-            .card
-            .disk
-            .get_mut(range)
-            .context("SD write extent")?
-            .copy_from_slice(&bytes);
+        let card = &mut cpu.get_data_mut().devices.card;
+        let destination = card.disk.get_mut(range).context("SD write extent")?;
+        card.dirty |= destination != bytes;
+        destination.copy_from_slice(&bytes);
     }
     Ok(len)
 }
@@ -167,81 +172,35 @@ fn sectors(cpu: &mut Cpu<'_>, address: u64) -> Result<usize> {
 /// aliases identify files uniquely even when their long names share a prefix.
 impl Card {
     pub(crate) fn captures(&self) -> Result<BTreeMap<[u8; 11], Vec<u8>>> {
-        let disk = &self.disk;
-        ensure!(
-            disk.len() == SECTOR * (START + COUNT),
-            "invalid virtual card length"
-        );
-        let first = (START + 1) * SECTOR;
-        let second = first + FAT_SECTORS * SECTOR;
-        let fat = disk.get(first..second).context("missing primary FAT")?;
-        ensure!(
-            Some(fat) == disk.get(second..ROOT * SECTOR),
-            "FAT copies disagree"
-        );
-        // One set across directories and files catches both cycles within
-        // a chain and cross-linked files in the guest's allocation tables.
-        let mut used = BTreeSet::new();
-        let mut chain = |entry: &[u8; 32]| -> Result<Vec<u8>> {
-            let mut bytes = Vec::new();
-            let mut id = u16::from_le_bytes([entry[26], entry[27]]);
-            loop {
-                ensure!(
-                    id >= 2 && used.insert(id),
-                    "invalid or shared FAT cluster {id}"
-                );
-                let pos = DATA * SECTOR + (usize::from(id) - 2) * CLUSTER;
-                bytes.extend_from_slice(
-                    disk.get(pos..pos + CLUSTER)
-                        .context("cluster outside card")?,
-                );
-                let i = 2 * usize::from(id);
-                let next = fat.get(i..i + 2).context("cluster outside FAT")?;
-                id = u16::from_le_bytes(next.try_into()?);
-                if id >= 0xfff8 {
-                    return Ok(bytes);
-                }
-            }
-        };
-        let mut directory = disk
-            .get(ROOT * SECTOR..DATA * SECTOR)
-            .context("missing root directory")?
-            .to_vec();
-        for name in [b"KENWOOD    ", b"TH-D75     ", b"CAPTURE    "] {
-            let entry = entries(&directory)
-                .find(|entry| entry[11] == 16 && &entry[..11] == name)
-                .context("missing virtual capture directory")?;
-            directory = chain(entry)?;
+        self.files(&[b"CAPTURE    "], *b"BMP", None)
+    }
+
+    // A caller staging a restore needs the physical extents of the single
+    // template file on a fresh card. Walk the same validated FAT chain.
+    fn files(
+        &self,
+        path: &[&[u8; 11]],
+        extension: [u8; 3],
+        mut extents: Option<&mut Vec<usize>>,
+    ) -> Result<BTreeMap<[u8; 11], Vec<u8>>> {
+        let volume = fat::Volume::open(&self.disk)?;
+        let mut directory = String::from("/KENWOOD/TH-D75");
+        for part in path {
+            directory.push('/');
+            directory.push_str(std::str::from_utf8(*part)?.trim_end());
         }
         let mut files = BTreeMap::new();
-        for entry in entries(&directory) {
-            ensure!(
-                entry[11] == 32 && &entry[8..11] == b"BMP",
-                "unexpected capture entry"
-            );
-            let size = usize::try_from(u32::from_le_bytes(entry[28..32].try_into()?))?;
-            let mut bytes = chain(entry)?;
-            ensure!(
-                bytes.len() - CLUSTER < size && size <= bytes.len(),
-                "invalid BMP extent"
-            );
-            bytes.truncate(size);
-            ensure!(
-                files.insert(entry[..11].try_into()?, bytes).is_none(),
-                "duplicate BMP alias"
-            );
+        for entry in volume.entries(&directory)? {
+            if !entry.meta.directory && entry.short[8..11] == extension {
+                let bytes = entry.bytes(&self.disk, extents.as_deref_mut())?;
+                ensure!(
+                    files.insert(entry.short, bytes).is_none(),
+                    "duplicate SD alias"
+                );
+            }
         }
         Ok(files)
     }
-}
-
-fn entries(directory: &[u8]) -> impl Iterator<Item = &[u8; 32]> {
-    directory
-        .as_chunks::<32>()
-        .0
-        .iter()
-        .take_while(|entry| entry[0] != 0)
-        .filter(|entry| !matches!(entry[0], b'.' | 0xe5) && entry[11] != 15)
 }
 
 #[cfg(test)]

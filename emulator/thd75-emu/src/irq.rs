@@ -16,17 +16,24 @@ const TICK: u32 = 74;
 pub(crate) const KEY: u32 = 48;
 pub(crate) const CARD: u32 = 50;
 pub(crate) const DSP_TIMER: u32 = 75;
-const HANDLERS: [(u32, u32); 8] = [
+const HANDLERS: &[(u32, u32)] = &[
     (11, 0xc010_0e55),
+    (19, 0xc019_0d9d),
+    (25, 0xc00e_fbfd),
     (29, 0xc00b_d285),
     (30, 0xc00b_d221),
+    (42, 0xc00c_3759),
+    (53, 0xc00e_fc1d),
+    (61, 0xc00e_fc3d),
     (76, 0xc018_b5c1),
+    (79, 0xc018_b5d7),
     (KEY, 0xc00c_3795),
     (CARD, 0xc00c_37a9),
     (TICK, 0xc018_b569),
     (DSP_TIMER, 0xc018_b595),
 ];
 
+#[derive(Clone)]
 pub(crate) struct Delivery {
     source: u32,
     entered: bool,
@@ -53,7 +60,7 @@ pub(crate) fn install(cpu: &mut Cpu<'_>) -> Result<()> {
             Ok(())
         },
     )?;
-    for (source, entry) in HANDLERS {
+    for &(source, entry) in HANDLERS {
         let _ = watch(cpu, u64::from(entry & !1), move |cpu| {
             ensure!(num(cpu, DEPTH, 1)? == 1, "invalid IRQ depth");
             let delivery = cpu
@@ -102,7 +109,25 @@ fn registers(cpu: &Cpu<'_>) -> Result<[u64; 17]> {
 
 pub(crate) fn deliver(cpu: &mut Cpu<'_>, source: u32) -> Result<()> {
     deliver_one(cpu, source)?;
-    crate::serial::drain(cpu)
+    service(cpu)
+}
+
+/// IRQ 29 can queue UART work and IRQ 11 can queue DSP work. Complete only
+/// after interrupt return and bound feedback without recursively delivering.
+pub(crate) fn service(cpu: &mut Cpu<'_>) -> Result<()> {
+    if !crate::serial::active(cpu) {
+        return Ok(());
+    }
+    // V1.03 initializes the internal controller with 197 consecutive
+    // UART2 transfers before the next tick. Bound the entire exchange.
+    for _ in 0..256 {
+        if crate::peer::pending(cpu)? {
+            crate::peer::acknowledge(cpu)?;
+        } else if !crate::serial::acknowledge(cpu)? {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("DSP or UART queue failed to drain")
 }
 
 pub(crate) fn deliver_one(cpu: &mut Cpu<'_>, source: u32) -> Result<()> {
@@ -175,9 +200,25 @@ pub(crate) fn deliver_one(cpu: &mut Cpu<'_>, source: u32) -> Result<()> {
 
 pub(crate) fn advance(cpu: &mut Cpu<'_>, count: u32) -> Result<()> {
     for _ in 0..count {
-        let ticks = &mut cpu.get_data_mut().devices.ticks;
-        *ticks = ticks.checked_add(1).context("timer overflow")?;
-        deliver(cpu, TICK)?;
+        crate::reception::tick(cpu)?;
+        system_tick(cpu)?;
     }
     Ok(())
+}
+
+// The microphone path supplies its own sample compares.
+pub(crate) fn system_tick(cpu: &mut Cpu<'_>) -> Result<()> {
+    let ticks = &mut cpu.get_data_mut().devices.ticks;
+    *ticks = ticks.checked_add(1).context("timer overflow")?;
+    crate::reception::scheduled(cpu);
+    crate::rtc::tick(cpu)?;
+    deliver(cpu, TICK)?;
+    // V1.03 registers timer 5 at 0xC006CEF4 to wake sleeping tasks
+    // (0xC0052962). The controller teardown at 0xC00C3C44 waits on
+    // this queue. A tick on timer 0 alone never wakes its worker.
+    if num(cpu, KERNEL + 8, 4)? != 0 && num(cpu, 0xc23e_3388, 1)? & 0x20 != 0 {
+        deliver(cpu, 79)?;
+    }
+    crate::serial::gps::scheduled(cpu)?;
+    crate::reception::detect_tones(cpu)
 }

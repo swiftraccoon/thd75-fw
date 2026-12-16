@@ -12,5 +12,8 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+crc32fast = "1"
+png = "0.18"
 unicorn-engine.workspace = true
 sha2.workspace = true
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }

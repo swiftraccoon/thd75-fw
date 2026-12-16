@@ -1,0 +1,16 @@
+// Reply mode, factory VFOs. Relative delays count guest ticks, not wall time.
+// Both stations start together, then B drops out before A.
+after:4:144000000:128
+after:4:430000000:155
+after:24:430000000:0
+after:44:144000000:0
+lab
+wait:14
+lab
+inspect
+wait:20
+lab
+inspect
+wait:20
+lab
+inspect

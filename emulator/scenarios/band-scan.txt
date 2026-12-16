@@ -1,0 +1,13 @@
+// Startup input 0, factory settings, Band A, 12.5 kHz steps.
+// Hold on a carrier six detents above 144 MHz.
+signal:144075:128
+scan
+wait:40
+inspect
+snapshot
+clear-signals
+wait:530
+inspect
+rewind
+inspect
+stop-scan

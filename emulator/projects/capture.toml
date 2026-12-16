@@ -1,0 +1,6 @@
+# Temporary guest only. Press front PF1 at Home to capture the LCD.
+format = "thd75-v103-project-1"
+capture = true
+
+[keys]
+940 = "Screen Capture"

@@ -4,97 +4,89 @@
 //! Keep the guest LCD untouched. Place the controls and status outside its bezel.
 
 use eframe::egui::{
-    self, Align2, Button, Color32, Direction, FontId, Layout, Modifiers, Pos2, Rect, RichText,
-    Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
+    self, Align2, Button, Color32, Direction, FontId, Layout, Pos2, Rect, RichText, Stroke,
+    StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
 };
-use thd75_emu::{DspMode, Key, Screen, View};
+use thd75_emu::{DspMode, Key, PanelKey, Screen, View};
 
 use crate::{App, Command};
 
-pub(super) const DEFAULT_SIZE: Vec2 = vec2(824.0, 545.0);
-pub(super) const MIN_SIZE: Vec2 = vec2(640.0, 414.0);
+mod compare;
+mod controls;
+mod layout;
+pub(super) use compare::Comparison;
+pub(super) use layout::LayoutState;
+mod keypad;
+
+pub(super) use controls::Controls;
+
+pub(super) const DEFAULT_SIZE: Vec2 = vec2(958.0, 650.0);
+pub(super) const MIN_SIZE: Vec2 = vec2(800.0, 550.0);
 const BASE: Color32 = Color32::from_rgb(17, 22, 30);
 const TEXT: Color32 = Color32::from_rgb(237, 242, 248);
 const MUTED: Color32 = Color32::from_rgb(161, 179, 196);
 const BORDER: Color32 = Color32::from_rgb(54, 67, 82);
 const ACCENT: Color32 = Color32::from_rgb(110, 218, 203);
 
-fn keyboard(ui: &Ui, view: Option<View>) -> Option<Command> {
-    use egui::Key as K;
-    let back = if view == Some(View::Grid) {
-        Key::Menu
-    } else {
-        Key::Left
-    };
-    ui.ctx().input_mut(|input| {
-        if input.consume_key(Modifiers::NONE, K::F5) {
-            return Some(Command::Restart);
-        }
-        if view == Some(View::Home) {
-            if input.consume_key(Modifiers::NONE, K::F) {
-                return Some(Command::ToggleFm);
+// Enter and arrows select menu items through the checked browser. At Home
+// the same physical keys tune the VFO and enter frequencies.
+fn switch(view: View, key: PanelKey, hold: bool) -> Command {
+    use PanelKey as P;
+    if hold {
+        return Command::Hold(key);
+    }
+    if view != View::Home && view != View::Panel {
+        match key {
+            P::Menu if view != View::Editor => return Command::Press(Key::Menu),
+            P::Up => return Command::Press(Key::Up),
+            P::Down => return Command::Press(Key::Down),
+            P::Left => return Command::Press(Key::Left),
+            P::Right if matches!(view, View::Editor | View::Grid) => {
+                return Command::Press(Key::Right);
             }
-            if input.consume_key(Modifiers::NONE, K::R) {
-                return Some(Command::Remount);
-            }
+            P::Enter => return Command::Press(Key::Enter),
+            _ => {}
         }
-        [
-            (K::M, Key::Menu),
-            (K::ArrowUp, Key::Up),
-            (K::ArrowDown, Key::Down),
-            (K::ArrowLeft, Key::Left),
-            (K::ArrowRight, Key::Right),
-            (K::Escape, back),
-            (K::Enter, Key::Enter),
-        ]
-        .into_iter()
-        .find_map(|(key, action)| {
-            input
-                .consume_key(Modifiers::NONE, key)
-                .then_some(Command::Press(action))
-        })
-    })
+    }
+    Command::Tap(key)
 }
 
-fn button(ui: &mut Ui, rect: Rect, label: &str, tip: &str, enabled: bool, primary: bool) -> bool {
+// An emulated key can take several frames. Keep keystrokes in order and
+// resolve their meaning against the LCD produced by the preceding key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Input {
+    Switch(PanelKey, bool),
+    Back,
+    Shortcut(Command),
+}
+
+impl Input {
+    pub(super) fn resolve(self, view: Option<View>) -> Option<Command> {
+        match self {
+            Self::Switch(key, hold) => Some(switch(view?, key, hold)),
+            Self::Back => match view? {
+                View::Home => None,
+                View::Grid => Some(Command::Press(Key::Menu)),
+                View::Editor => Some(Command::Cancel),
+                _ => Some(Command::Press(Key::Left)),
+            },
+            Self::Shortcut(command) => Some(command),
+        }
+    }
+}
+
+fn button(ui: &mut Ui, rect: Rect, label: &str, tip: &str, enabled: bool) -> bool {
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(rect)
             .layout(Layout::centered_and_justified(Direction::TopDown)),
     );
-    // The default proportional font lacks arrow glyphs on some systems.
-    let direction = match label {
-        "Up" => Some(Vec2::UP),
-        "Down" => Some(Vec2::DOWN),
-        "Left" => Some(Vec2::LEFT),
-        "Right" => Some(Vec2::RIGHT),
-        _ => None,
-    };
-    let text = RichText::new(if direction.is_some() { "" } else { label }).size(15.0);
-    let widget = if primary && enabled {
-        Button::new(text.strong().color(BASE)).fill(ACCENT)
-    } else {
-        Button::new(text.color(TEXT))
-    };
+    let text = RichText::new(label).size(15.0);
+    let widget = Button::new(text.color(TEXT));
     let response = child
         .add_enabled(enabled, widget.corner_radius(9))
         .on_hover_text(tip)
         .on_disabled_hover_text(tip);
-    if let Some(dir) = direction {
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-        let color = if enabled {
-            TEXT
-        } else {
-            Color32::from_rgb(120, 134, 150)
-        };
-        let base = rect.center() - dir * 3.5;
-        let tip = rect.center() + dir * 3.5;
-        let side = dir.rot90() * 7.0;
-        let _ = ui.painter().add(egui::Shape::line(
-            vec![base - side, tip, base + side],
-            Stroke::new(2.3, color),
-        ));
-    }
     if response.clicked() {
         response.surrender_focus();
         true
@@ -113,14 +105,20 @@ fn caption(ui: &Ui, at: Pos2, text: &str) {
     );
 }
 
-fn lcd(app: &App, ui: &mut Ui, area: Rect) {
+pub(super) fn lcd(
+    ui: &mut Ui,
+    area: Rect,
+    texture: Option<&egui::TextureHandle>,
+    error: Option<&str>,
+) {
     // Reserve the LCD's 4:3 aspect ratio while the first texture is loading.
-    let size = app
-        .texture
-        .as_ref()
-        .map_or(vec2(4.0, 3.0), egui::TextureHandle::size_vec2);
+    let size = texture.map_or(vec2(4.0, 3.0), egui::TextureHandle::size_vec2);
     let scale = (area.width() / size.x).min(area.height() / size.y);
     let rect = Rect::from_center_size(area.center(), size * scale);
+    // Recess the LCD inside a two-tone rim, preserving every guest pixel.
+    let _rim = ui
+        .painter()
+        .rect_filled(rect.expand(14.0), 14, Color32::from_rgb(65, 77, 88));
     let _ = ui.painter().rect(
         rect.expand(12.0),
         13,
@@ -128,14 +126,14 @@ fn lcd(app: &App, ui: &mut Ui, area: Rect) {
         Stroke::new(1.0, BORDER),
         StrokeKind::Inside,
     );
-    if let Some(texture) = &app.texture {
+    if let Some(texture) = texture {
         let _ = ui.painter().image(
             texture.id(),
             rect,
             Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
             Color32::WHITE,
         );
-    } else if let Some(error) = &app.error {
+    } else if let Some(error) = error {
         let mut message = ui.new_child(UiBuilder::new().max_rect(rect.shrink(18.0)));
         let _panel = egui::ScrollArea::vertical().show(&mut message, |ui| {
             let _heading = ui.heading("Emulator stopped");
@@ -164,122 +162,10 @@ fn heading(screen: Option<&Screen>) -> &'static str {
         Some(View::Grid) => "Menu",
         Some(View::Group) => "Category",
         Some(View::Item) => "Menu item",
+        Some(View::Editor) => "Edit setting",
+        Some(View::Panel) => "Front panel",
         None => "Controls",
     }
-}
-
-/// The home shortcuts occupy the same panel as the navigation pad.
-fn home_controls(ui: &mut Ui, menu: Rect, busy: bool, fm_mode: bool) -> Option<Command> {
-    let mut action = None;
-    let fm = if fm_mode {
-        "Turn FM mode off"
-    } else {
-        "Turn FM mode on"
-    };
-    let step = menu.height() + 12.0;
-    for (row, label, tip, command) in [
-        (0.0, "Menu", "Open the menu (M)", Command::Press(Key::Menu)),
-        (
-            1.0,
-            fm,
-            "Change menu 700 in this session (F)",
-            Command::ToggleFm,
-        ),
-        (
-            2.0,
-            "Remount card",
-            "Unmount and reinsert the virtual SD card (R)",
-            Command::Remount,
-        ),
-    ] {
-        let rect = menu.translate(vec2(0.0, row * step));
-        if button(ui, rect, label, tip, !busy, row == 0.0) {
-            action = Some(command);
-        }
-    }
-    caption(
-        ui,
-        pos2(menu.left(), 3.0_f32.mul_add(step, menu.top()) + 5.0),
-        if fm_mode {
-            "FM Radio Mode is on"
-        } else {
-            "FM Radio Mode is off"
-        },
-    );
-    action
-}
-
-fn controls(
-    ui: &mut Ui,
-    screen: Option<&Screen>,
-    area: Rect,
-    busy: bool,
-    fm_mode: bool,
-) -> Option<Command> {
-    const GAP: f32 = 8.0;
-    let height = ((area.height() - 84.0) / 4.0).min(58.0);
-    let stack_height = 4.0_f32.mul_add(height, 84.0);
-    let start = pos2(area.left(), area.center().y - stack_height / 2.0);
-    let _ = ui.painter().text(
-        start,
-        Align2::LEFT_TOP,
-        heading(screen),
-        FontId::proportional(20.0),
-        TEXT,
-    );
-    if let Some(code) = screen.and_then(|s| s.code.as_deref()) {
-        let _ = ui.painter().text(
-            pos2(area.right(), start.y),
-            Align2::RIGHT_TOP,
-            code,
-            FontId::monospace(19.0),
-            ACCENT,
-        );
-    }
-    let menu = Rect::from_min_size(start + vec2(0.0, 39.0), vec2(area.width(), height));
-    let view = screen.map(|s| s.state);
-    if view == Some(View::Home) {
-        return home_controls(ui, menu, busy, fm_mode);
-    }
-    let width = (area.width() - GAP - GAP) / 3.0;
-    let pad = menu.left_bottom() + vec2(0.0, 16.0);
-    let cell = |col: f32, row: f32| {
-        Rect::from_min_size(
-            pad + vec2(col * (width + GAP), row * (height + GAP)),
-            vec2(width, height),
-        )
-    };
-    let list = matches!(view, Some(View::Group | View::Item));
-    let mut clicked = None;
-    for (key, rect, label, tip) in [
-        (
-            Key::Menu,
-            menu,
-            if view == Some(View::Grid) {
-                "Close menu"
-            } else {
-                "Menu"
-            },
-            "M",
-        ),
-        (Key::Up, cell(1.0, 0.0), "Up", "Up arrow"),
-        (
-            Key::Left,
-            cell(0.0, 1.0),
-            if list { "Back" } else { "Left" },
-            "Left arrow",
-        ),
-        (Key::Enter, cell(1.0, 1.0), "Enter", "Open selection"),
-        (Key::Right, cell(2.0, 1.0), "Right", "Right arrow"),
-        (Key::Down, cell(1.0, 2.0), "Down", "Down arrow"),
-    ] {
-        let enabled = !busy && screen.is_some_and(|s| s.allows(key));
-        let primary = key == Key::Enter;
-        if button(ui, rect, label, tip, enabled, primary) {
-            clicked = Some(Command::Press(key));
-        }
-    }
-    clicked
 }
 
 pub(super) fn capture_button(surface: Rect) -> Rect {
@@ -296,15 +182,16 @@ fn capture(app: &App, ui: &mut Ui, surface: Rect) -> Option<Command> {
         ),
         Some(Command::Assign) => (
             "Assign Mic PF1",
-            "Assign Screen Capture in the simulated radio for this session".into(),
+            "Assign Screen Capture to Mic PF1 on the virtual radio".into(),
         ),
+        _ if app.keys.assigned => ("Save BMP", "Return to a supported screen to capture".into()),
         _ => (
             "Assign Mic PF1",
             "Return Home to assign the simulated microphone key".into(),
         ),
     };
     let rect = capture_button(surface);
-    let clicked = button(ui, rect, label, &tip, !app.busy && action.is_some(), false);
+    let clicked = button(ui, rect, label, &tip, !app.working() && action.is_some());
     if clicked && ui.ctx().input(|i| i.pointer.primary_clicked()) {
         action
     } else {
@@ -312,7 +199,7 @@ fn capture(app: &App, ui: &mut Ui, surface: Rect) -> Option<Command> {
     }
 }
 
-fn header(app: &App, ui: &mut Ui, surface: Rect, bounds: Rect, top: f32) -> Option<Command> {
+fn title(app: &App, ui: &Ui, surface: Rect, bounds: Rect, top: f32, tools: Rect) {
     let left = bounds.left();
     let painter = ui.painter().clone();
     let _ = painter.rect_filled(surface, 0, BASE);
@@ -345,13 +232,76 @@ fn header(app: &App, ui: &mut Ui, surface: Rect, bounds: Rect, top: f32) -> Opti
         DspMode::Reply => "DSP reply",
         DspMode::Timeout => "DSP timeout",
     };
-    let title = if app.source.capture.is_some() && surface.width() < 748.0 {
-        format!("V1.03   /   {dsp}")
+    let version = if app.source.compare {
+        "Linked V1.03"
+    } else if let Some(patch) = app.source.catalog {
+        patch.name()
+    } else if app.source.project.is_some() {
+        "Project V1.03"
+    } else if app.source.patched.is_some() {
+        "V1.03 patched"
     } else {
-        format!("V1.03   /   {source}   /   {dsp}")
+        "V1.03"
     };
-    caption(ui, pos2(left + 135.0, top + 1.0), &title);
+    let room = tools.left() - left - 141.0;
+    let title = if room >= 320.0 {
+        format!("{version}   /   {source}   /   {dsp}")
+    } else if room >= 190.0 {
+        format!("{version}   /   {dsp}")
+    } else {
+        version.to_owned()
+    };
+    caption(ui, pos2(left + 133.0, top + 1.0), &title);
+    for y in [top + 32.0, bounds.bottom() - 22.0] {
+        let _ = painter.line_segment(
+            [pos2(left, y), pos2(bounds.right(), y)],
+            Stroke::new(1.0, BORDER),
+        );
+    }
+}
+
+fn header(app: &mut App, ui: &mut Ui, surface: Rect, bounds: Rect, top: f32) -> Option<Command> {
+    let offset: f32 = if app.source.capture.is_some() {
+        326.0
+    } else {
+        176.0
+    };
+    let slot = |x: f32, w: f32| {
+        Rect::from_center_size(surface.right_top() + vec2(-offset - x, 36.0), vec2(w, 32.0))
+    };
+    let setup = slot(0.0, 88.0);
+    let keys = slot(88.0, 72.0);
+    let tools = slot(170.0, 76.0);
+    title(app, ui, surface, bounds, top, tools);
     let mut command = capture(app, ui, surface);
+    if button(
+        ui,
+        keys,
+        "Keys",
+        "Customize keyboard shortcuts",
+        !app.working(),
+    ) {
+        app.pending.clear();
+        app.controls.open();
+    }
+    if button(
+        ui,
+        tools,
+        "Tools",
+        "Virtual signals and firmware tools",
+        !app.working() && app.screen.is_some(),
+    ) {
+        command = Some(Command::Tools);
+    }
+    if button(
+        ui,
+        setup,
+        "Setup",
+        "Open another radio or change firmware and profiles",
+        !app.working(),
+    ) {
+        command = Some(Command::Setup);
+    }
     let restart = Rect::from_center_size(pos2(bounds.right() - 46.0, top), vec2(92.0, 32.0));
     let label = if app.error.is_some() {
         "Retry"
@@ -362,24 +312,85 @@ fn header(app: &App, ui: &mut Ui, surface: Rect, bounds: Rect, top: f32) -> Opti
         ui,
         restart,
         label,
-        "Restart the emulated radio (F5)",
-        !app.busy,
-        false,
+        &format!(
+            "Cold restart without saving current tuning ({})",
+            app.controls.shortcut(Command::Restart)
+        ),
+        !app.working(),
     ) {
         command = Some(Command::Restart);
-    }
-    for y in [top + 32.0, bounds.bottom() - 22.0] {
-        let _ = painter.line_segment(
-            [pos2(left, y), pos2(bounds.right(), y)],
-            Stroke::new(1.0, BORDER),
-        );
     }
     command
 }
 
-pub(super) fn draw(app: &App, ui: &mut Ui) -> Option<Command> {
-    let screen = app.screen.as_ref();
-    let keyboard_action = keyboard(ui, screen.map(|s| s.state));
+fn session_controls(app: &mut App, ui: &mut Ui, area: Rect) -> Option<Command> {
+    let active = !app.working() && app.screen.is_some();
+    let home = active && app.screen.as_ref().is_some_and(|s| s.state == View::Home);
+    let backup = home
+        && !app.keys.locked
+        && !app.keys.scanning()
+        && app.source.capture.is_some()
+        && app.source.dsp == DspMode::Reply;
+    let mut selected = None;
+    let mut x = area.left();
+    let pause = format!(
+        "Toggle automatic ticks ({}). Manual keys stay active.",
+        app.controls.shortcut(Command::Pause)
+    );
+    let power = format!(
+        "At Home, save both receivers with the firmware power key and restart ({}).",
+        app.controls.shortcut(Command::Power)
+    );
+    for (label, w, command, enabled, tip) in [
+        (
+            if app.pace.paused { "Resume" } else { "Pause" },
+            85.0,
+            Command::Pause,
+            active,
+            pause.as_str(),
+        ),
+        ("Power cycle", 115.0, Command::Power, home, power.as_str()),
+        (
+            "Back up",
+            90.0,
+            Command::Backup,
+            backup,
+            "From Home, export .D75 via menu 800. Select an output folder and DSP reply in Setup.",
+        ),
+    ] {
+        let rect = Rect::from_min_size(pos2(x, area.top()), vec2(w, 31.0));
+        if button(ui, rect, label, tip, enabled) {
+            selected = Some(command);
+        }
+        x += w + 8.0;
+    }
+    let speed = format!("{}×", app.pace.speed());
+    let rect = Rect::from_min_size(pos2(x, area.top()), vec2(54.0, 31.0));
+    if button(
+        ui,
+        rect,
+        &speed,
+        "Cycle idle speed from 1× through 8×. The host can limit actual speed.",
+        active,
+    ) {
+        app.pace.cycle_speed();
+        ui.ctx().request_repaint();
+    }
+    if area.right() - rect.right() > 76.0
+        && let Some(time) = app.clock.get(11..)
+    {
+        let _ = ui.painter().text(
+            pos2(area.right(), area.top() + 15.0),
+            Align2::RIGHT_CENTER,
+            time,
+            FontId::monospace(15.0),
+            ACCENT,
+        );
+    }
+    selected
+}
+
+pub(super) fn draw(app: &mut App, ui: &mut Ui) -> Option<Command> {
     let surface = ui.max_rect();
     let bounds = surface.shrink(24.0);
     let top = bounds.top() + 12.0;
@@ -388,38 +399,146 @@ pub(super) fn draw(app: &App, ui: &mut Ui) -> Option<Command> {
         pos2(bounds.left(), top + 55.0),
         bounds.right_bottom() - vec2(0.0, 46.0),
     );
-    let divider = body.right() - (body.width() * 0.29).clamp(198.0, 276.0);
-    lcd(
+    let divider = app.layout.divider(ui, body);
+    compare::draw(
         app,
         ui,
-        Rect::from_min_max(body.min, pos2(divider - 28.0, body.bottom())).shrink(12.0),
+        Rect::from_min_max(body.min, pos2(divider - 28.0, body.bottom() - 83.0)).shrink(12.0),
+    );
+    let session = session_controls(
+        app,
+        ui,
+        Rect::from_min_max(
+            body.left_bottom() - vec2(0.0, 68.0),
+            pos2(divider - 28.0, body.bottom()),
+        ),
+    );
+    let stats = &app.activity;
+    let [uart0, uart1] = stats.uart_transfers;
+    caption(
+        ui,
+        body.left_bottom() - vec2(0.0, 12.0),
+        &format!(
+            "{} ticks     DSP TX {}  RX {}     UART  {uart0} / {uart1}",
+            stats.ticks, stats.dsp_sent, stats.dsp_replies,
+        ),
     );
     let keys = Rect::from_min_max(pos2(divider, body.top()), body.max);
-    let command = controls(ui, screen, keys, app.busy, app.fm_mode);
+    // Do not count the period of a physical press twice. The guest
+    // advances by the measured duration when the user releases the key.
+    if ui.input(|i| {
+        i.pointer.primary_down() && i.pointer.press_origin().is_some_and(|at| keys.contains(at))
+    }) {
+        app.pace.reset();
+    }
+    let dial = app.layout.dial(ui, keys, app.screen.is_some());
+    let command = keypad::draw(
+        ui,
+        app.screen.as_ref(),
+        keys,
+        app.working(),
+        app.keys,
+        &app.controls,
+    );
+    let wheel = ui.input(|input| {
+        let vertical: f32 = input
+            .raw
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                _ => None,
+            })
+            .sum();
+        (input
+            .pointer
+            .hover_pos()
+            .is_some_and(|pos| body.contains(pos))
+            && vertical != 0.0)
+            .then_some(Command::Turn(if vertical > 0.0 { 1 } else { -1 }))
+    });
     footer(app, ui, bounds);
-    command.or(toolbar).or(keyboard_action)
+    if app.controls.editing() {
+        app.controls.draw(ui);
+        if !app.controls.editing() {
+            app.pace.reset();
+            ui.ctx().request_repaint();
+        }
+        return None;
+    }
+    command.or(toolbar).or(session).or(dial).or(wheel)
 }
 
 fn footer(app: &App, ui: &Ui, bounds: Rect) {
     let footer = bounds.left_bottom() + vec2(0.0, 2.0);
+    let text;
+    let binding = |k| app.controls.panel_key(k);
     let help = match app.screen.as_ref() {
-        Some(s) if s.code.as_deref() == Some("71-") && !s.can_enter => {
-            "Return Home and press F to turn on FM Radio Mode."
+        Some(_) if app.keys.locked => {
+            text = format!(
+                "Keypad locked. Shift-click F or press Shift+{} to unlock.",
+                binding(PanelKey::Function)
+            );
+            text.as_str()
         }
-        Some(s) if s.state == View::Item => "Up / Down   Browse items      Esc   Back",
-        Some(s) if s.state == View::Group => "Up / Down   Browse      Enter   Open      Esc   Back",
+        Some(_) if app.keys.scanning() => {
+            "Scan active. Use Tools to adjust signals or stop scanning."
+        }
+        Some(s)
+            if s.state == View::Editor
+                && matches!(
+                    s.code.as_deref(),
+                    Some("181" | "406" | "509" | "551" | "631" | "911" | "960")
+                ) =>
+        {
+            "ENT   Toggle      A/B   Save list      Esc   Cancel"
+        }
+        Some(s) if !s.can_enter && matches!(s.state, View::Item | View::Group) => s
+            .enter_hint()
+            .unwrap_or("Editing unavailable. Press Esc to go back."),
+        Some(s) if s.state == View::Item => {
+            "ENT   Edit      Esc   Back      Shift-click   Hold key"
+        }
+        Some(_) if app.tools.editing_text() => {
+            "Tools   Type text      ENT   Confirm      Esc   Cancel"
+        }
+        Some(s) if s.state == View::Editor => {
+            "ENT   Confirm field      Esc   Cancel      Shift-click   Hold key"
+        }
+        Some(s) if s.state == View::Panel => "Follow the LCD      Shift-click   Hold key",
+        Some(s) if s.state == View::Group => "Up / Down   Browse      ENT   Open      Esc   Back",
         Some(s) if s.state == View::Grid => {
-            "Arrows   Navigate      Enter   Open      Esc   Close menu"
+            "Arrows   Navigate      ENT   Open      Esc   Close menu"
         }
-        Some(_) => "M   Menu      F   FM mode      R   Remount card",
+        Some(_) => {
+            text = format!(
+                "{}   Menu      {}   Function      {}   A/B      Hold or right-click a key",
+                binding(PanelKey::Menu),
+                binding(PanelKey::Function),
+                binding(PanelKey::Ab)
+            );
+            text.as_str()
+        }
         None => "Local firmware emulator",
     };
     caption(ui, footer, help);
-    let status = if app.busy {
+    status(app, ui, bounds.right(), footer.y);
+}
+
+fn status(app: &App, ui: &Ui, right: f32, y: f32) {
+    let status = if app.working() {
         "Working…"
     } else if app.error.is_some() {
         "Stopped"
-    } else if app.assigned {
+    } else if app.source.compare {
+        "Two temporary radios"
+    } else if app.tools.recording_error().is_some() {
+        "Recording stopped"
+    } else if app.source.record {
+        "Recording replay"
+    } else if app.source.profile.is_some() {
+        "Profile active"
+    } else if app.keys.assigned {
         "Mic PF1 assigned"
     } else if app.source.capture.is_some() {
         "Capture available"
@@ -428,8 +547,12 @@ fn footer(app: &App, ui: &Ui, bounds: Rect) {
     };
     let mut note = status.to_owned();
     let mut color = ACCENT;
-    let mut detail = None;
-    if !app.busy && app.error.is_none() {
+    let mut detail = app
+        .source
+        .profile
+        .as_ref()
+        .map(|path| path.display().to_string());
+    if !app.working() && app.error.is_none() {
         match &app.export {
             Some(Ok(path)) => {
                 if let Some(name) = path.file_name() {
@@ -446,7 +569,7 @@ fn footer(app: &App, ui: &Ui, bounds: Rect) {
         }
     }
     let message = ui.painter().text(
-        pos2(bounds.right(), footer.y),
+        pos2(right, y),
         Align2::RIGHT_CENTER,
         note,
         FontId::proportional(14.0),
@@ -464,6 +587,10 @@ mod tests {
     use super::*;
 
     fn click(state: View, can_enter: bool, busy: bool, pos: Pos2) -> Option<Command> {
+        press(state, can_enter, busy, pos, 0.05)
+    }
+
+    fn press(state: View, can_enter: bool, busy: bool, pos: Pos2, seconds: f64) -> Option<Command> {
         let screen = Screen {
             state,
             can_enter,
@@ -471,10 +598,11 @@ mod tests {
             rgb: Vec::new(),
         };
         let ctx = egui::Context::default();
-        let keys = Rect::from_min_size(Pos2::ZERO, vec2(220.0, 320.0));
+        let keys = Rect::from_min_size(Pos2::ZERO, vec2(282.0, 444.0));
         let mut action = None;
-        for press in [None, Some(true), Some(false)] {
+        for (press, time) in [(None, 0.0), (Some(true), 1.0), (Some(false), 1.0 + seconds)] {
             let mut input = egui::RawInput {
+                time: Some(time),
                 screen_rect: Some(keys),
                 ..egui::RawInput::default()
             };
@@ -484,11 +612,19 @@ mod tests {
                     pos,
                     button: egui::PointerButton::Primary,
                     pressed,
-                    modifiers: Modifiers::NONE,
+                    modifiers: egui::Modifiers::NONE,
                 });
             }
             ctx.run_ui(input, |ui| {
-                action = controls(ui, Some(&screen), keys, busy, false).or(action);
+                action = keypad::draw(
+                    ui,
+                    Some(&screen),
+                    keys,
+                    busy,
+                    crate::KeyState::default(),
+                    &Controls::default(),
+                )
+                .or(action);
             })
             .drop_without_applying_deltas();
         }
@@ -496,12 +632,147 @@ mod tests {
     }
 
     #[test]
+    fn pointer_hold_uses_elapsed_time_once_and_caps_guest_ticks() {
+        let key = pos2(45.0, 241.0);
+        assert_eq!(
+            press(View::Home, false, false, key, 0.05),
+            Some(Command::Tap(PanelKey::Digit(1)))
+        );
+        assert_eq!(
+            press(View::Home, false, false, key, 1.25),
+            Some(Command::TimedHold(PanelKey::Digit(1), 125))
+        );
+        assert_eq!(
+            press(View::Home, false, false, key, 9.0),
+            Some(Command::TimedHold(PanelKey::Digit(1), 500))
+        );
+        assert_eq!(press(View::Home, false, true, key, 1.25), None);
+    }
+
+    #[test]
+    fn right_click_sends_one_pair_on_selection() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        let screen = Screen {
+            state: View::Home,
+            can_enter: false,
+            code: None,
+            rgb: Vec::new(),
+        };
+        let ctx = egui::Context::default();
+        let keys = Rect::from_min_size(Pos2::ZERO, vec2(282.0, 444.0));
+        let mut action = None;
+        let mut draw = |pos: Pos2, button, down: Option<bool>| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, DEFAULT_SIZE)),
+                ..egui::RawInput::default()
+            };
+            input.events.push(egui::Event::PointerMoved(pos));
+            if let Some(pressed) = down {
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            ctx.run_ui(input, |ui| {
+                if let Some(command) = keypad::draw(
+                    ui,
+                    Some(&screen),
+                    keys,
+                    false,
+                    crate::KeyState::default(),
+                    &Controls::default(),
+                ) {
+                    assert_eq!(action.replace(command), None);
+                }
+            })
+        };
+        let key = pos2(45.0, 241.0);
+        for down in [None, Some(true), Some(false)] {
+            draw(key, egui::PointerButton::Secondary, down).drop_without_applying_deltas();
+        }
+        let output = draw(key, egui::PointerButton::Secondary, None);
+        let button = output
+            .shapes
+            .iter()
+            .find_map(|shape| {
+                if let egui::Shape::Text(text) = &shape.shape
+                    && text.galley.text() == "UP"
+                {
+                    Some(text.visual_bounding_rect().center())
+                } else {
+                    None
+                }
+            })
+            .context("missing second key")?;
+        output.drop_without_applying_deltas();
+        for down in [None, Some(true), Some(false)] {
+            draw(button, egui::PointerButton::Primary, down).drop_without_applying_deltas();
+        }
+        assert_eq!(
+            action,
+            Some(Command::Chord(PanelKey::Digit(1), PanelKey::Up, 0))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rapid_input_keeps_order_and_uses_the_latest_screen() {
+        use egui::Key as K;
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        for key in [K::M, K::Num1, K::Num0, K::Num1, K::Escape, K::Enter] {
+            for pressed in [true, false] {
+                input.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        }
+        let mut pending = std::collections::VecDeque::new();
+        ctx.run_ui(input, |ui| Controls::default().keyboard(ui, &mut pending))
+            .drop_without_applying_deltas();
+        assert_eq!(pending.len(), 6);
+        for (state, command) in [
+            (View::Home, Command::Tap(PanelKey::Menu)),
+            (View::Grid, Command::Tap(PanelKey::Digit(1))),
+            (View::Group, Command::Tap(PanelKey::Digit(0))),
+            (View::Item, Command::Tap(PanelKey::Digit(1))),
+            (View::Editor, Command::Cancel),
+            (View::Item, Command::Press(Key::Enter)),
+        ] {
+            assert_eq!(
+                pending
+                    .pop_front()
+                    .and_then(|input| input.resolve(Some(state))),
+                Some(command)
+            );
+        }
+    }
+
+    #[test]
     fn pointer_respects_the_firmware_navigation_state() {
-        let menu = pos2(110.0, 70.0);
-        let enter = pos2(110.0, 210.0);
+        assert_eq!(
+            click(View::Home, false, false, pos2(45.0, 241.0)),
+            Some(Command::Tap(PanelKey::Digit(1)))
+        );
+        assert_eq!(
+            click(View::Editor, true, false, pos2(237.0, 425.0)),
+            Some(Command::Cancel)
+        );
+        assert_eq!(
+            click(View::Home, false, false, pos2(237.0, 58.0)),
+            Some(Command::Turn(1))
+        );
+        let menu = pos2(43.0, 178.0);
+        let enter = pos2(141.0, 149.0);
         assert!(matches!(
             click(View::Home, false, false, menu),
-            Some(Command::Press(Key::Menu))
+            Some(Command::Tap(PanelKey::Menu))
         ));
         assert!(matches!(
             click(View::Group, true, false, enter),
@@ -511,11 +782,11 @@ mod tests {
         assert!(click(View::Item, false, false, enter).is_none());
         assert!(click(View::Home, false, true, menu).is_none());
         assert_eq!(
-            click(View::Home, false, false, pos2(110.0, 140.0)),
+            click(View::Home, false, false, pos2(45.0, 425.0)),
             Some(Command::ToggleFm)
         );
         assert_eq!(
-            click(View::Home, false, false, pos2(110.0, 210.0)),
+            click(View::Home, false, false, pos2(237.0, 425.0)),
             Some(Command::Remount)
         );
     }

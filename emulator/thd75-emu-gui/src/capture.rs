@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Optional export of the guest's own BMP files.
+//! Optional export of the guest's BMP screenshots and Config Data backups.
 
 use std::fs::File;
 use std::io::{ErrorKind, Write};
@@ -39,9 +39,28 @@ pub(super) fn save(dir: &Path, bytes: &[u8]) -> Result<PathBuf> {
         bytes.starts_with(b"BM") && bytes.len() == 54 + WIDTH * HEIGHT * 3,
         "unexpected firmware BMP"
     );
+    save_numbered(dir, bytes, "bmp")
+}
+
+pub(super) fn save_config(dir: &Path, bytes: &[u8]) -> Result<PathBuf> {
+    ensure!(
+        bytes.len() == thd75_emu::Radio::CONFIG_SIZE,
+        "unexpected configuration size"
+    );
+    save_numbered(dir, bytes, "d75")
+}
+
+pub(super) fn save_numbered(dir: &Path, bytes: &[u8], extension: &str) -> Result<PathBuf> {
     for id in 1..=9999 {
-        let path = dir.join(format!("thd75-{id:04}.bmp"));
-        let mut file = match File::create_new(&path) {
+        let path = dir.join(format!("thd75-{id:04}.{extension}"));
+        let mut options = File::options();
+        let _ = options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = options.mode(0o600);
+        }
+        let mut file = match options.open(&path) {
             Ok(file) => file,
             Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(err).with_context(|| format!("create {}", path.display())),
@@ -81,12 +100,12 @@ pub(super) fn check(app: &mut App, ctx: &Context) -> Result<()> {
         }
         ensure!(action == Some(expected), "expected {expected:?} button");
         app.dispatch(ctx, expected)?;
-        ensure!(app.busy, "ignored {expected:?} button");
+        ensure!(app.working(), "ignored {expected:?} button");
         app.accept(
             ctx,
             app.worker.replies.recv_timeout(Duration::from_secs(90))??,
         )?;
-        ensure!(app.assigned, "Mic PF1 assignment missing");
+        ensure!(app.keys.assigned, "Mic PF1 assignment missing");
         if expected == Command::Assign {
             ensure!(app.export.is_none(), "unexpected output during assignment");
             let dir = app

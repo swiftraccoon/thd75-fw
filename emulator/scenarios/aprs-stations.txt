@@ -1,0 +1,32 @@
+//> Open the function keys.
+tap:f
+//> Enable APRS.
+tap:5
+//> Receive a mobile station heading east at twelve knots.
+aprs:N0CALL:move:40100000:-76200000:90:12
+tap:5
+//> Receive a weather report with wind from the west.
+aprs:WXTEST:weather:40100000:-76200000:73:270:12:16
+tap:5
+expect:aprs-station:1:WXTEST
+wait:100
+//> Move N0CALL north and change its course and speed.
+aprs:N0CALL:move:40140000:-76200000:150:24
+tap:5
+//> The newer position moves N0CALL to the front.
+expect:aprs-station:1:N0CALL
+expect:aprs-station:2:WXTEST
+//> Report a named object from another station.
+aprs:LAB:object:40100000:-76200000:Ridge
+tap:5
+//> Deliver a telemetry sample and inspect the raw report.
+aprs:TEL:telemetry:22:23:45:67:89:101:11001001
+tap:5
+//> Verify the firmware's stored order.
+expect:aprs-station:1:TEL
+expect:aprs-station:2:Ridge
+expect:aprs-station:3:N0CALL
+expect:aprs-station:4:WXTEST
+//> Open the Station List and browse its four entries.
+tap:5
+expect:view:Panel

@@ -8,6 +8,113 @@ under a `0.x` minor-version-as-breaking-change policy until `1.0.0`.
 
 ## [Unreleased]
 
+### Added
+
+- The [Rust emulator](emulator/README.md) supports menu editing, all 22
+  keypad switches, held keys, the rotary encoder, A/B tuning and memory
+  channels. The GUI and CLI can share a saved virtual radio with
+  `--profile` and test edited V1.03 sections with `--patched`.
+- The desktop app opens the original V1.03 updater or an extracted folder,
+  manages named virtual radios and advances guest time while idle.
+  **F7** pauses automatic ticks. **F6** cycles power through the firmware
+  shutdown path to retain tuning on both bands.
+- Virtual radios can exchange settings and channels via V1.03's own
+  `.D75` backup and restore menus. The CLI offers `--export-config` and
+  `--import-config`. Use `--check-config` to restore and re-export on a
+  disposable virtual radio and compare the bytes without opening a profile.
+- Simulated carriers drive the firmware's A/B squelch, band and memory
+  scans, resume settings and Priority Scan. The desktop **Tools** dialog
+  shows the receiver inputs and lets you add or remove signals.
+- Search the guest's 221 menu titles in **Tools → Menus** or list them
+  with `--menus`. The emulator supports checklist, group name, clock and
+  audio edits. Use `--boot-input` to explore different factory menu sets.
+- The desktop keypad now shows secondary functions. **Keys** customizes
+  shortcuts and the speed control accelerates idle time up to 8×.
+- **Tools → Profiles → Save a copy** and CLI `--copy-profile` create an
+  independent copy of a temporary or saved radio, including SD files.
+- Inspect guest state, rewind a temporary radio and reload edited sections.
+  English menu title changes can take effect while the firmware runs.
+  CLI `--replay` reads action files such as the included
+  [band scan](emulator/scenarios/band-scan.txt) and
+  [priority scan](emulator/scenarios/priority.txt).
+- The emulator models the calendar, receiver readiness and meter inputs,
+  runtime DSP mailbox traffic, UARTs and settings-sector rotation.
+  The CLI reports peripheral activity with `--stats`.
+- CLI `--compare` replays a script on stock and edited firmware and reports
+  changes at each step. `--diff-dir` saves PNG pairs when the LCD changes.
+- The desktop compares two temporary radios side by side, highlights
+  changed pixels and rewinds both guests together. Both frontends
+  preview `orange-on-black` and `pf-screen-capture` in memory.
+- **Tools → Memories** manages channels, scan lockouts, linked groups
+  and 50 program scan ranges. The desktop also supports a draggable
+  dial and adjustable keypad width. [Panel controls](emulator/PANEL.md)
+  include timed holds, paired switches and drafts for 13 text editors.
+- **Tools → SD card** and `--sd-list`, `--sd-get` and `--sd-put` browse
+  and transfer individual files. Imports remount the virtual card.
+  [Menu 812](emulator/README.md#import-a-repeater-list) imports repeater
+  lists and retains the guest's DR selections across restarts.
+- [Tools → Lab](emulator/LAB.md) schedules named stations and GPS routes,
+  supplies battery samples and models CTCSS and DCS detection. Simulated
+  APRS positions reach the firmware's popup and Station List.
+- [Display projects](emulator/PROJECTS.md) combine PF screen capture
+  with custom colors, icon previews and English titles. Both frontends
+  open TOML recipes and compare them against stock V1.03.
+- [GUI recordings](emulator/README.md#record-and-verify-a-session) save
+  replay scripts with checks for the LCD, tuning and storage. CLI
+  `expect:` actions stop at the first unexpected result.
+- [Virtual backup tools](emulator/README.md#compare-and-combine-virtual-backups)
+  preview and compare two V1.03 backups. Select channels, group links
+  and the startup message to copy. A disposable guest verifies the merge.
+- **Learn** offers guided playback with step, pause, restart, back and
+  manual takeover. Both front ends share the replay grammar and checks.
+- [Virtual receivers](emulator/README.md#run-several-receivers) can share
+  scheduled stations and decoded APRS or D-STAR reports. The firmware
+  handles moving stations, messages, acknowledgments, objects, weather,
+  telemetry and DIRECT call displays.
+- [Display projects](emulator/PROJECTS.md) support startup graphics,
+  positioned logos, icon replacement, editable ASCII glyphs, virtual PF
+  assignments, guest startup previews and local patch manifest export.
+- [Regression reports](emulator/SURVEY.md) cover 221 menu titles, 16
+  startup inputs, power cycles and peripheral checks. Compare a saved
+  baseline, an edited build or a V1.03 BMP in local HTML with pixel masks.
+- [DSP diagnostics](emulator/DSP.md) trace task switches, mailbox
+  deliveries, voice and AMBE checks and the first DDR callback selection.
+  Open **Tools → Execution** or run `dsp-info` to see how simulated DMA
+  completions trigger the service call. A separate run with scheduling
+  unlocked checks all 20 bytes against the modeled startup reply.
+  The emulator still supplies the ready flag.
+- Runtime status, tone, APRS and D-STAR events use header routines from
+  the loaded DSP image. The emulator supplies the payloads and timing.
+  Test CTCSS and DCS with generated signals or local WAV files. Set
+  the calendar and supply raw battery, thermistor and DC inputs.
+- [Recording monitors](emulator/DSP.md#monitor-a-recording) export a
+  WAV with silence wherever the modeled receiver closes. D-STAR calls
+  use externally decoded PCM and can include archived short messages.
+- [Backup checks](emulator/README.md#find-a-compatible-virtual-startup-input)
+  show likely startup inputs. `--check-config-all` runs menu 810 on all
+  16 inputs and can compare the two startup paths.
+- `--match-home` fits the guest clock, battery and signal levels to a
+  local Home BMP and prints reproducible actions. A simulated UART2
+  peer lets the firmware draw its connection indicator.
+
+### Changed
+
+- The GUI and CLI now enable modeled DSP replies by default for tuning.
+  Use `--timeout` for the previous startup behavior. The local LCD stream
+  adds `Editor` and `Panel` views and reports Enter availability on items.
+
+### Fixed
+
+- Scripted channel naming and Pri storage now handle the alternate text
+  mode and channel list on startup inputs 9, 11, 13 and 15.
+- A frozen calendar now survives an in-session restart.
+- Cancelling a supported text edit now preserves unsaved tuning, pending
+  signal events and the current execution snapshot across the cancellation.
+- Changing a channel name now uses menu 200. The previous shortcut could
+  overwrite a stored frequency with the current VFO tuning.
+- Remounting the virtual SD card with FM Radio Mode enabled now waits
+  for the firmware's deferred settings write before checking the remount.
+
 ## [0.3.2] - 2026-12-15
 
 ### Added

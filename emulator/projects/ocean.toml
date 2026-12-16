@@ -1,0 +1,20 @@
+# Apply local display settings to a verified V1.03 base in memory.
+format = "thd75-v103-project-1"
+theme = "08c2ea"
+icons = "ff8c00"
+capture = true
+
+[titles]
+101 = "Beat Shift Test"
+
+# Local vector drawing for startup, both states of the first menu
+# tile on Black, and one small White-scheme icon.
+[artwork]
+592 = "ocean"
+508 = "ocean"
+517 = "ocean"
+732 = "ocean"
+
+# Add a small decorative mark beside the large B.
+[glyphs]
+12_66 = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000700020"

@@ -1,0 +1,7 @@
+// Two separate CPUs and cards. Each selects DV on its own band A.
+receiver Valley 0
+receiver Ridge 8
+*> tap:mode
+*> signal:144000:128
+*> expect:level:A:128
+*> dstar:A:N0CALL:D75:Hello from the lab!

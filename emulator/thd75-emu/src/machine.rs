@@ -4,7 +4,7 @@
 //! Keep Unicorn and its callbacks on one thread. No pointer to an outer
 //! session is needed, even while the CPU is inside a peripheral callback.
 
-use crate::{boot::BootTrace, devices::Devices, display::Display, nor::Nor};
+use crate::{boot::BootTrace, card::Transfer, devices::Devices, display::Display, nor::Nor};
 use anyhow::{Context, Result, ensure};
 use unicorn_engine::{
     Arch, ArmCpuModel, HookType, MemType, Mode, RegisterARM as Reg, RegisterARMCP, UcHookId,
@@ -21,8 +21,11 @@ pub(crate) struct State {
     pub(crate) display: Display,
     pub(crate) output: crate::serial::Output,
     pub(crate) resets: Vec<u32>,
-    pub(crate) delays: u32,
-    fault: Option<anyhow::Error>,
+    pub(crate) delays: u64,
+    // A saved Unicorn context belongs to exactly one live engine. A token
+    // avoids relying on native handles, which can be reused after reset.
+    pub(crate) generation: std::rc::Rc<()>,
+    pub(crate) fault: Option<anyhow::Error>,
 }
 
 pub(crate) fn create(nor: Nor) -> Result<Cpu<'static>> {
@@ -37,6 +40,7 @@ pub(crate) fn create(nor: Nor) -> Result<Cpu<'static>> {
             output: crate::serial::Output::default(),
             resets: Vec::new(),
             delays: 0,
+            generation: std::rc::Rc::new(()),
             fault: None,
         },
     )?;
@@ -134,7 +138,17 @@ pub(crate) fn run(cpu: &mut Cpu<'_>, start: u64, stop: u64) -> Result<()> {
     // Odd entry points select Thumb. Use an instruction budget so scheduling
     // delays on the host cannot interrupt a valid factory initialization.
     // Unicorn reports success on budget exhaustion, so verify the stop PC.
-    let result = cpu.emu_start(start, stop, 0, 30_000_000);
+    // The scheduler runs an entire 1,280-page configuration transfer
+    // before returning from one keypad IRQ. The ordinary budget only
+    // covers about 140 KiB of an export. Keep other operations bounded.
+    let limit = match cpu.get_data().devices.card.transfer {
+        Transfer::Idle => 30_000_000,
+        Transfer::Config => 120_000_000,
+        // Menu 812 parses and commits a UTF-16 list with 2,558 entries in
+        // 390–420 million instructions during a single interrupt.
+        Transfer::RepeaterList => 600_000_000,
+    };
+    let result = cpu.emu_start(start, stop, 0, limit);
     if let Some(fault) = cpu.get_data_mut().fault.take() {
         return Err(fault);
     }

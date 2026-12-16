@@ -9,8 +9,9 @@
 Run the **Kenwood TH-D75** firmware on your desktop or use the Python tools
 to extract, inspect, patch and flash it.
 
-- **[Rust firmware emulator][emulator]** runs stock V1.03 offline. Browse
-  the radio's menus, capture the LCD or script key presses without a radio.
+- **[Rust firmware emulator][emulator]** runs V1.03 offline. Tune a virtual
+  radio, scan for simulated signals, edit channels, browse the virtual SD
+  card or compare stock and edited firmware side by side.
 - **[Python tools][usage]** include nine commands and a typed library for
   working with updater files, building display themes and flashing over USB.
 
@@ -18,25 +19,24 @@ Supply your own official V1.03 updater from Kenwood. Firmware is not bundled.
 
 ## Run the emulator
 
-The emulator is available as Rust source in this repository. Install the
-[native build dependencies][emulator] and the [Python tools](#install)
-for extraction. From the repository root, run these commands with the
-path to your updater.
+<p align="center">
+  <a href="https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/PROJECTS.md#try-the-ocean-example">
+    <img src="https://raw.githubusercontent.com/swiftraccoon/thd75-fw/main/docs/images/emulator.png" width="480" alt="TH-D75 desktop emulator with a virtual keypad, tuning dial and Ocean sunset artwork">
+  </a><br>
+  <em>Front panel preview with the Ocean startup artwork</em>
+</p>
+
+Install the [build dependencies][emulator], then run from the repository root.
 
 ```sh
-thd75-extract /path/to/TH-D75_V103_e.exe ./ref/extracted
 cd emulator
-cargo run --locked --release -p thd75-emu-gui -- ../ref/extracted --reply
+cargo run --locked --release -p thd75-emu-gui
 ```
 
-Wait for Home, then press **M → Enter → Enter → Down**. The firmware
-draws menu **101 · Beat Shift** on its 240 × 180 LCD. Press **Esc** to
-go back one level.
-
-The browser reaches 213 menu items with factory settings. Enabling FM
-Radio Mode exposes menu 710. You can browse individual settings, but
-general editing, RF, audio and Bluetooth are unavailable. See the
-[emulator guide][emulator] for controls, screenshots and headless scripts.
+Drop `TH-D75_V103_e.exe` or an extracted folder onto **Setup**. Choose
+**Learn → First steps → Open guide** for a tour, or **Start radio** to
+explore on your own. See the [emulator guide][emulator] for controls,
+saved radios and firmware comparisons.
 
 ## Install
 
@@ -110,7 +110,7 @@ patch does not automatically make its output eligible for native flashing.
 | Write a patch manifest | [Patch format][patch-format] |
 | Understand ciphers, containers, and section layouts | [Format reference][formats] |
 | Load extracted binaries in IDA or Ghidra | [Loader setup][loaders] |
-| Run stock V1.03 offline and browse the radio's menus | [Rust firmware emulator][emulator] |
+| Run V1.03 offline, edit settings and test local patches | [Rust firmware emulator][emulator] |
 | Work with capture tools or experimental firmware | [Firmware workspace][firmware] |
 | Inspect the Azimuth automation ABI | [Automation reference][automation] |
 | See release changes | [Changelog][changelog] |

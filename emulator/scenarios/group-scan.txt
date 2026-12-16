@@ -1,0 +1,16 @@
+// Set up a group link for two unlocked channels and one excluded channel.
+store:012
+tune:144025
+store:013
+tune:144050
+store:014
+lockout:013:on
+link:0:0
+recall:012
+group-scan
+wait:30
+inspect
+scan-down
+inspect
+stop-scan
+memories

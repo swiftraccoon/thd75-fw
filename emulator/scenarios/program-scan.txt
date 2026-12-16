@@ -1,0 +1,14 @@
+// Store limits for program 0, then start inside the range.
+tune:144050
+store:l0
+tune:144125
+store:u0
+tune:144075
+scan
+scan-down
+inspect
+wait:30
+scan-up
+inspect
+stop-scan
+memories

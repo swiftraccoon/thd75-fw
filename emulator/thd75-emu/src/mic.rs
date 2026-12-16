@@ -21,7 +21,7 @@ const STAGING: u64 = 0xc340_0000;
 const HEADER: usize = 54;
 const LENGTH: usize = HEADER + WIDTH * HEIGHT * 3;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Mic {
     pub(crate) transfers: u32,
     edges: Vec<(u64, u64)>,
@@ -78,10 +78,8 @@ pub(crate) fn assign(cpu: &mut Cpu<'_>, key: MicKey) -> Result<()> {
     let slot = slots
         .get_mut(2 + usize::from(index))
         .context("missing microphone slot")?;
-    ensure!(*slot == 34 + index, "unexpected microphone assignment");
     *slot = 31;
-    let before = cpu.get_data().nor.bus_writes;
-    let transactions = cpu.get_data().nor.transactions;
+    let before = cpu.get_data().nor.activity();
     // Keypad scan codes for the last digit of menu 942, 943 or 944.
     let digit = match key {
         MicKey::Pf1 => 0x13,
@@ -91,32 +89,38 @@ pub(crate) fn assign(cpu: &mut Cpu<'_>, key: MicKey) -> Result<()> {
     for (scan, event) in [(0x32, 1), (0x21, 2), (0x02, 2), (digit, 3)] {
         tap(cpu, scan, event)?;
     }
+    // A saved profile may start with any valid choice highlighted. In
+    // 942–944 the Screen Capture entry is row 27, stored as function 31.
+    let mut cursor = [0; 3];
+    cpu.mem_read(CURSOR, &mut cursor)?;
+    let [list, row, original] = cursor;
     ensure!(
-        num(cpu, TITLE, 2)? == 197 + u32::from(index)
-            && cpu.mem_read_as_vec(CURSOR, 3)? == [107 + index, 30 + index, 30 + index],
+        num(cpu, TITLE, 2)? == 197 + u32::from(index) && list == 107 + index && row == original,
         "unexpected microphone choice list"
     );
-    for next in (27..30 + index).rev() {
-        tap(cpu, 0x43, 3)?;
+    // Disabled functions are skipped. For example, the factory list moves
+    // directly from row 25 to row 27 when Down is pressed.
+    let mut current = u32::from(row);
+    while current != 27 {
+        tap(cpu, if current < 27 { 0x42 } else { 0x43 }, 3)?;
+        let next = num(cpu, CURSOR + 1, 1)?;
         ensure!(
-            num(cpu, CURSOR + 1, 1)? == u32::from(next),
-            "microphone choice did not move"
+            next.abs_diff(27) < current.abs_diff(27),
+            "microphone choice moved away from Screen Capture"
         );
+        current = next;
     }
     tap(cpu, 0x40, 2)?;
     tap(cpu, 0x32, 0)?;
     let nor = &cpu.get_data().nor;
     ensure!(
-        !nor.is_pending()
-            && nor.bus_writes == before + 145
-            && nor.transactions == transactions + 4
-            && cpu.mem_read_as_vec(SLOTS, 6)? == slots,
+        !nor.is_pending() && nor.replaced_page(before) && cpu.mem_read_as_vec(SLOTS, 6)? == slots,
         "microphone assignment did not commit"
     );
     Ok(())
 }
 
-fn drain(cpu: &mut Cpu<'_>, sample: u8) -> Result<()> {
+pub(crate) fn drain(cpu: &mut Cpu<'_>, sample: u8) -> Result<()> {
     for _ in 0..24 {
         if num(cpu, peer::BUS, 1)? != 2 {
             break;
@@ -138,11 +142,11 @@ fn drain(cpu: &mut Cpu<'_>, sample: u8) -> Result<()> {
     Ok(())
 }
 
-fn cycle(cpu: &mut Cpu<'_>, sample: u8, step: usize) -> Result<()> {
+pub(crate) fn cycle(cpu: &mut Cpu<'_>, sample: u8, step: usize) -> Result<()> {
     drain(cpu, sample)?;
     irq::deliver(cpu, 76)?;
     if step.is_multiple_of(4) {
-        irq::advance(cpu, 1)?;
+        irq::system_tick(cpu)?;
     }
     Ok(())
 }
@@ -159,12 +163,8 @@ fn edge(cpu: &mut Cpu<'_>, sample: u8, target: u8) -> Result<()> {
     bail!("microphone sample {sample} did not produce edge {target}")
 }
 
-/// The stock BMP writer shifts RGB565 components left without rescaling.
-fn verify(frame: &[u8], bitmap: &[u8]) -> Result<()> {
-    ensure!(
-        frame.len() == WIDTH * HEIGHT * 2 && bitmap.len() == LENGTH,
-        "invalid frame size"
-    );
+fn bitmap_pixels(bitmap: &[u8]) -> Result<&[u8]> {
+    ensure!(bitmap.len() == LENGTH, "invalid capture length");
     let (header, data) = bitmap
         .split_first_chunk::<HEADER>()
         .context("missing BMP header")?;
@@ -179,6 +179,34 @@ fn verify(frame: &[u8], bitmap: &[u8]) -> Result<()> {
             && header[34..38] == u32::try_from(data.len())?.to_le_bytes(),
         "invalid guest BMP header"
     );
+    Ok(data)
+}
+
+/// Expand the same shifted components used by the V1.03 writer. Reject
+/// arbitrary desktop BMPs with a different color encoding.
+pub(crate) fn decode(bitmap: &[u8]) -> Result<Vec<u8>> {
+    let data = bitmap_pixels(bitmap)?;
+    let mut frame = Vec::with_capacity(WIDTH * HEIGHT * 2);
+    for row in data.as_chunks::<{ WIDTH * 3 }>().0.iter().rev() {
+        for &[b, g, r] in row.as_chunks::<3>().0 {
+            ensure!(
+                b.is_multiple_of(8) && g.is_multiple_of(4) && r.is_multiple_of(8),
+                "expected a V1.03 RGB565 capture"
+            );
+            let px = u16::from(b >> 3) | (u16::from(g >> 2) << 5) | (u16::from(r >> 3) << 11);
+            frame.extend(px.to_le_bytes());
+        }
+    }
+    Ok(frame)
+}
+
+/// The stock BMP writer shifts RGB565 components left without rescaling.
+fn verify(frame: &[u8], bitmap: &[u8]) -> Result<()> {
+    ensure!(
+        frame.len() == WIDTH * HEIGHT * 2 && bitmap.len() == LENGTH,
+        "invalid frame size"
+    );
+    let data = bitmap_pixels(bitmap)?;
     let rows = frame.as_chunks::<{ WIDTH * 2 }>().0;
     let pixels = rows.iter().rev().flat_map(|row| row.as_chunks::<2>().0);
     for (pair, actual) in pixels.zip(data.as_chunks::<3>().0) {
@@ -201,7 +229,9 @@ pub(crate) fn capture(cpu: &mut Cpu<'_>, key: MicKey) -> Result<Vec<u8>> {
     );
     let state = num(cpu, EVENT, 1)?;
     ensure!(
-        matches!(state, 0..=3 | 6) && num(cpu, MOUNT, 1)? == 2 && num(cpu, ACTIVE, 1)? == 255,
+        matches!(state, 0..=6 | 8 | 32 | 36 | 68..=71)
+            && num(cpu, MOUNT, 1)? == 2
+            && num(cpu, ACTIVE, 1)? == 255,
         "screen, card or microphone not ready"
     );
     let frame = display::frame(cpu)?;
@@ -236,12 +266,14 @@ pub(crate) fn capture(cpu: &mut Cpu<'_>, key: MicKey) -> Result<Vec<u8>> {
         mic.edges == [(id, 1), (id, 0)],
         "unexpected microphone events"
     );
+    // Home indicators can change while the firmware debounces the
+    // microphone. Compare the BMP to the LCD at the actual writer call.
+    let captured = mic.frame.as_deref().context("missing captured frame")?;
+    if state != 0 {
+        ensure!(captured == frame, "LCD changed before BMP write");
+    }
     ensure!(
-        mic.frame.as_deref() == Some(frame.as_slice()),
-        "LCD changed before BMP write"
-    );
-    ensure!(
-        display::frame(cpu)? == frame,
+        display::frame(cpu)? == captured,
         "LCD changed on microphone release"
     );
     ensure!(num(cpu, TITLE, 2)? == title, "capture changed title");
@@ -264,7 +296,7 @@ pub(crate) fn capture(cpu: &mut Cpu<'_>, key: MicKey) -> Result<Vec<u8>> {
     }
     ensure!(after.len() == 1, "expected one new SD capture");
     let bitmap = after.into_values().next().context("missing capture")?;
-    verify(&frame, &bitmap)?;
+    verify(captured, &bitmap)?;
     ensure!(
         cpu.mem_read_as_vec(STAGING, LENGTH)? == bitmap,
         "staged BMP differs from SD"
@@ -310,6 +342,7 @@ mod tests {
         rows.first_mut().context("first BMP row")?[..3].copy_from_slice(&[248, 252, 0]);
         rows.last_mut().context("last BMP row")?[2] = 248;
         verify(&frame, &bitmap)?;
+        assert_eq!(decode(&bitmap)?, frame);
         *bitmap.get_mut(HEADER).context("first BMP byte")? = 255;
         assert!(verify(&frame, &bitmap).is_err());
         bitmap.truncate(HEADER);
