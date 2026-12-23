@@ -16,10 +16,11 @@ build-std = ["core"]
 
 [target.armv5te-none-eabi]
 rustflags = [
-    # The payload has a panic handler and no unwinder. linker.ld discards
-    # unwind tables and ELF notes, including any GNU build ID. Record the
-    # flat image digest separately when comparing builds.
-    "-C", "panic=abort",
+  # The payload has a panic handler and no unwinder. linker.ld discards
+  # unwind tables and ELF notes, including any GNU build ID. Record the
+  # flat image digest separately when comparing builds.
+  "-C",
+  "panic=abort",
 ]
 
 # The linker-script path itself is emitted by each binary crate's

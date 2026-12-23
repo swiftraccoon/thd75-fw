@@ -48,9 +48,9 @@ SECTIONS
         FILL(0xFFFFFFFF)
         KEEP(*(.firmware_header.vectors))
         . = ORIGIN(DDR) + 0x40;
-        KEEP(*(.firmware_header.finalization))
-        . = ORIGIN(DDR) + 0x80;
-        KEEP(*(.firmware_header.body))
+        KEEP(*(.firmware_header.metadata))
+        ASSERT(. == ORIGIN(DDR) + 0x100,
+               "firmware metadata must occupy image offsets 0x40..0x100")
         /* Stock D75 code begins at image offset 0x200. Keep the full gap
          * in this loadable section so llvm-objcopy preserves it as 0xFF. */
         . = ORIGIN(DDR) + 0x200;

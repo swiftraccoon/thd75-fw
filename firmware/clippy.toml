@@ -11,22 +11,59 @@
 # clearer than backticking ad-hoc throughout the source.
 
 doc-valid-idents = [
-    "..",
-    # SoC + family
-    "SoC", "OMAP-L138", "OMAPL138EZCEA3", "ARM926EJ-S", "TI",
-    # Peripherals
-    "EMIFA", "MMIO", "MMIOs", "IrDA", "CIR", "GPIO",
-    # NOR flash chip
-    "S29GL256S", "Spansion",
-    # UART registers / bits
-    "PWREMU_MGMT", "URRST", "UTRST", "THRE", "TEMT", "DLAB",
-    "FIFOEN", "RXCLR", "TXCLR",
-    "THR", "RBR", "DLL", "DLH", "IER", "IIR", "FCR", "LCR",
-    "MCR", "LSR", "MSR", "SCR", "TCR", "TLR", "MDR",
-    # Clock + bus
-    "PLL0_SYSCLK4", "AUXCLK", "TCXO",
-    # Firmware-update protocol
-    "FLDM", "FldmLoader", "KEX", "FINAL_ZZZ",
-    # Radio + project terms
-    "TH-D75", "TH-D74", "PTT",
+  "..",
+  # SoC + family
+  "SoC",
+  "OMAP-L138",
+  "OMAPL138EZCEA3",
+  "ARM926EJ-S",
+  "TI",
+  # Peripherals
+  "EMIFA",
+  "MMIO",
+  "MMIOs",
+  "IrDA",
+  "CIR",
+  "GPIO",
+  # NOR flash chip
+  "S29GL256S",
+  "Spansion",
+  # UART registers / bits
+  "PWREMU_MGMT",
+  "URRST",
+  "UTRST",
+  "THRE",
+  "TEMT",
+  "DLAB",
+  "FIFOEN",
+  "RXCLR",
+  "TXCLR",
+  "THR",
+  "RBR",
+  "DLL",
+  "DLH",
+  "IER",
+  "IIR",
+  "FCR",
+  "LCR",
+  "MCR",
+  "LSR",
+  "MSR",
+  "SCR",
+  "TCR",
+  "TLR",
+  "MDR",
+  # Clock + bus
+  "PLL0_SYSCLK4",
+  "AUXCLK",
+  "TCXO",
+  # Firmware-update protocol
+  "FLDM",
+  "FldmLoader",
+  "KEX",
+  "FINAL_ZZZ",
+  # Radio + project terms
+  "TH-D75",
+  "TH-D74",
+  "PTT",
 ]

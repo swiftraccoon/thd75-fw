@@ -3,10 +3,10 @@ name = "dumper"
 version.workspace = true
 authors = ["Swift Raccoon"]
 edition.workspace = true
-rust-version.workspace = true
-description = "TH-D75 bare-metal NOR-flash dumper payload (ARM926EJ-S, OMAP-L138)."
 license.workspace = true
 publish.workspace = true
+rust-version.workspace = true
+description = "TH-D75 bare-metal NOR-flash dumper payload (ARM926EJ-S, OMAP-L138)."
 
 [lints]
 workspace = true

@@ -105,7 +105,7 @@ EXPECTED_SECONDARY_DESCRIPTOR: tuple[int, ...] = (
 
 # These are the NOR addresses the dumper is *expected* to reference
 # (reads only). Anything outside this set is flagged for human review.
-# Match the values the source code carries — see
+# Match the values the source code carries; see
 # `dumper-omap/src/omap_l138.rs::NOR_WINDOW_BASE` and the various
 # `DumpRegion` arithmetic in `dumper/src/dump.rs`.
 #
@@ -188,7 +188,7 @@ def parse_sections(objdump_h_output: str) -> list[Section]:
           1 .firmware_header  00000088 00000000c0000000 DATA
           2 .text             0000034c 00000000c0000200 TEXT
 
-    We keep only entries with a non-empty name and non-zero size — the
+    We keep only entries with a non-empty name and non-zero size; the
     section-header table has padding rows we ignore.
     """
     sections: list[Section] = []
@@ -214,7 +214,7 @@ def parse_sections(objdump_h_output: str) -> list[Section]:
     return sections
 
 
-# Sections we don't care about — they don't get loaded onto the
+# Sections we don't care about; they don't get loaded onto the
 # radio (debug, symbol table, etc.) so their VMA is irrelevant
 # (typically 0). Module-level so both display and audit code agree.
 NON_LOAD_PREFIXES: tuple[str, ...] = (
@@ -333,7 +333,7 @@ def collect_nor_addresses(objdump_d_output: str) -> set[int]:
 
         ldr r0, [pc, #0x100]    @ 0x60000000
 
-    We match any 8-hex-digit value that falls in the NOR window —
+    We match any 8-hex-digit value that falls in the NOR window,
     regardless of context. A few false positives are acceptable
     (e.g. a non-NOR constant that happens to look like one); a missed
     real one is not.
@@ -364,7 +364,7 @@ def audit_nor_addresses(addrs: set[int]) -> list[str]:
         return []
     return [
         f"unexpected NOR address 0x{a:08X} referenced in compiled output "
-        f"(not in EXPECTED_NOR_ADDRS — verify it's used for a *read*, not a "
+        f"(not in EXPECTED_NOR_ADDRS; verify it's used for a *read*, not a "
         f"write/erase, then add it to EXPECTED_NOR_ADDRS)"
         for a in unexpected
     ]

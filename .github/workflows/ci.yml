@@ -34,7 +34,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-      - run: cd firmware && rustup toolchain install --no-self-update
+      - name: Install pinned toolchains
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy --component rustfmt --component llvm-tools-preview
+          cd firmware && rustup toolchain install --no-self-update
       - run: make check-firmware PYTHON=python
 
   lint:

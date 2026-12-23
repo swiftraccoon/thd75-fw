@@ -1,6 +1,6 @@
 # ARMv5TE requires a local core build. The static audit uses this same
 # toolchain's llvm-objcopy and llvm-objdump.
 [toolchain]
-channel = "nightly-2026-05-20"
+channel = "nightly-2026-11-08"
 components = ["rust-src", "llvm-tools-preview", "clippy", "rustfmt"]
 profile = "minimal"

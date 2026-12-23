@@ -3,22 +3,36 @@
 CARGO         ?= cargo
 PYTHON        ?= $(if $(wildcard ../.venv/bin/python),../.venv/bin/python,python3)
 RUSTDOCFLAGS  := -D warnings
+# Keep build outputs inside this workspace even when CARGO_TARGET_DIR is inherited.
+export CARGO_TARGET_DIR := $(CURDIR)/target
 
-# rustc reports the host library directory. llvm-tools lives alongside it.
-LLVM_OBJCOPY  = $(shell rustc --print target-libdir)/../bin/llvm-objcopy
-TOOLCHAIN     = $(shell rustup show active-toolchain | cut -d ' ' -f1)
+RUSTUP         ?= rustup
+HOST_TOOLCHAIN ?= 1.99.1
+HOST_SYSROOT   = $(shell $(RUSTUP) run $(HOST_TOOLCHAIN) rustc --print sysroot 2>/dev/null)
+HOST_ENV       = PATH="$(HOST_SYSROOT)/bin:$$PATH"
+
+TOOLCHAIN      = $(shell $(RUSTUP) show active-toolchain 2>/dev/null | cut -d ' ' -f1)
+ARM_SYSROOT    = $(shell $(RUSTUP) run $(TOOLCHAIN) rustc --print sysroot 2>/dev/null)
+ARM_ENV        = PATH="$(ARM_SYSROOT)/bin:$$PATH"
+LLVM_OBJCOPY   = $(shell $(RUSTUP) run $(TOOLCHAIN) rustc --print target-libdir 2>/dev/null)/../bin/llvm-objcopy
 
 TARGET        := armv5te-none-eabi
-TARGET_DIR    := target/$(TARGET)/release
+TARGET_DIR    := $(CARGO_TARGET_DIR)/$(TARGET)/release
 ELF           := $(TARGET_DIR)/dumper
 BIN           := $(TARGET_DIR)/dumper.bin
 
-.PHONY: all build bin lint clippy doc fmt fmt-check test host-test audit clean help
+.PHONY: all build bin lint clippy doc fmt fmt-check test host-test audit clean help require-rustup
 
 all: bin  ## build + strip (default target)
 
-build:  ## cargo build --release
-	$(CARGO) build --workspace --locked --release
+require-rustup:
+	@command -v $(RUSTUP) >/dev/null 2>&1 || { echo "error: rustup is required for firmware Rust checks" >&2; exit 1; }
+	@test -n "$(HOST_SYSROOT)" || { echo "error: Rust toolchain $(HOST_TOOLCHAIN) is not installed" >&2; exit 1; }
+	@test -n "$(TOOLCHAIN)" || { echo "error: no active Rust toolchain in firmware/" >&2; exit 1; }
+	@test -n "$(ARM_SYSROOT)" || { echo "error: Rust toolchain $(TOOLCHAIN) is not installed" >&2; exit 1; }
+
+build: require-rustup  ## cargo build --release
+	$(ARM_ENV) $(CARGO) build --workspace --locked --release
 
 bin: build  ## strip the linked ELF to a flat .bin for inspection
 	@if [ ! -x "$(LLVM_OBJCOPY)" ]; then \
@@ -28,26 +42,24 @@ bin: build  ## strip the linked ELF to a flat .bin for inspection
 	"$(LLVM_OBJCOPY)" -O binary $(ELF) $(BIN)
 	@printf "%s: %d bytes\n" "$(BIN)" "$$(wc -c < $(BIN))"
 
-clippy:  ## strict clippy (deny warnings)
-	$(CARGO) clippy --workspace --locked --release -- -D warnings
+clippy: require-rustup  ## strict clippy (deny warnings)
+	$(ARM_ENV) $(CARGO) clippy --workspace --locked --release -- -D warnings
 
-doc:  ## strict cargo doc (warnings are errors)
-	RUSTDOCFLAGS="$(RUSTDOCFLAGS)" $(CARGO) doc --workspace --locked --no-deps --document-private-items
+doc: require-rustup  ## strict cargo doc (warnings are errors)
+	RUSTDOCFLAGS="$(RUSTDOCFLAGS)" $(ARM_ENV) $(CARGO) doc --workspace --locked --no-deps --document-private-items
 
-fmt:  ## apply rustfmt
-	$(CARGO) fmt --all
+fmt: require-rustup  ## apply rustfmt with the host toolchain
+	cd .. && $(HOST_ENV) $(CARGO) fmt --manifest-path firmware/Cargo.toml --all
 
-fmt-check:  ## verify rustfmt would not change anything
-	$(CARGO) fmt --all -- --check
+fmt-check: require-rustup  ## verify rustfmt with the host toolchain
+	cd .. && $(HOST_ENV) $(CARGO) fmt --manifest-path firmware/Cargo.toml --all -- --check
 
 lint: clippy doc fmt-check  ## full lint gate (clippy + doc + fmt-check)
 	@echo "lint: OK"
 
-# Running from the parent avoids rebuilding core for host tests. Keep the
-# firmware toolchain selected even outside its rustup override directory.
-host-test:  ## check pure calculations and examples on the build host
-	cd .. && $(CARGO) +$(TOOLCHAIN) clippy --manifest-path firmware/Cargo.toml --locked --workspace --tests -- -D warnings
-	cd .. && $(CARGO) +$(TOOLCHAIN) test --manifest-path firmware/Cargo.toml --locked --workspace
+host-test: require-rustup  ## check pure calculations and examples on the build host
+	cd .. && $(HOST_ENV) $(CARGO) clippy --manifest-path firmware/Cargo.toml --locked --workspace --tests -- -D warnings
+	cd .. && $(HOST_ENV) $(CARGO) test --manifest-path firmware/Cargo.toml --locked --workspace
 
 test: bin host-test  ## run Rust host tests and Python tool regressions
 	$(PYTHON) -m unittest discover -v -s tests -p 'test_*.py'
@@ -55,8 +67,8 @@ test: bin host-test  ## run Rust host tests and Python tool regressions
 audit: bin  ## post-build safety audit (header/layout, DDR, NOR inventory)
 	@$(PYTHON) audit.py
 
-clean:  ## cargo clean
-	$(CARGO) clean
+clean: require-rustup  ## cargo clean
+	$(ARM_ENV) $(CARGO) clean
 
 help:  ## list targets
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)

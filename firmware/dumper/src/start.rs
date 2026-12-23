@@ -18,10 +18,14 @@
 
 // Rust ignores lint attributes on the macro invocation. Keep this module
 // limited to the startup assembly so the exception has the same scope.
-#![expect(
-    unsafe_code,
-    reason = "ARM startup assembly initializes banked stacks and clears the linker-defined BSS before entering Rust."
+#![cfg_attr(
+    all(target_arch = "arm", target_os = "none"),
+    expect(
+        unsafe_code,
+        reason = "ARM startup assembly initializes banked stacks and clears the linker-defined BSS before entering Rust."
+    )
 )]
+#[cfg(all(target_arch = "arm", target_os = "none"))]
 core::arch::global_asm!(
     r#"
     .section .firmware_header.vectors, "ax"
@@ -124,7 +128,7 @@ _reset:
     mcr     p15, 0, r0, c1, c0, 0       /* write back */
 
     /* Hand off to Rust. kmain() -> ! so it never returns. */
-    bl      kmain
+    bl      {kmain}
 
 3:  b       3b
 
@@ -143,5 +147,6 @@ _dabt_loop:  b _dabt_loop
 _resv_loop:  b _resv_loop
 _irq_loop:   b _irq_loop
 _fiq_loop:   b _fiq_loop
-    "#
+    "#,
+    kmain = sym crate::kmain,
 );

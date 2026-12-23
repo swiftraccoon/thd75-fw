@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use dumper_omap::omap_l138::{NOR_WINDOW_BASE, NOR_WINDOW_LEN};
-#[cfg(not(test))]
+#[cfg(all(target_arch = "arm", target_os = "none"))]
 use dumper_omap::{nor, uart::Uart};
 
 use crate::framing;
@@ -93,7 +93,7 @@ fn stream(region: DumpRegion, mut read: impl FnMut(usize) -> u32, mut emit: impl
 
 /// Write a 12-byte header followed by raw bytes. Wait for UART drain
 /// without a timeout, then spin until reset.
-#[cfg(not(test))]
+#[cfg(all(target_arch = "arm", target_os = "none"))]
 pub(crate) fn drive(uart: Uart, region: DumpRegion) -> ! {
     stream(region, nor::read_word, |byte| uart.write_byte(byte));
     uart.flush();
@@ -107,8 +107,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn configured_bounds_and_empty_regions() {
-        let end = NOR_WINDOW_BASE + NOR_WINDOW_LEN;
+    fn configured_bounds_and_empty_regions() -> Result<(), Box<dyn std::error::Error>> {
+        let end = NOR_WINDOW_BASE
+            .checked_add(NOR_WINDOW_LEN)
+            .ok_or("NOR window end overflow")?;
         let (start, len) = crate::REGION.resolve();
         assert!(
             (NOR_WINDOW_BASE..=end).contains(&start),
@@ -131,13 +133,17 @@ mod tests {
         ] {
             assert_eq!(DumpRegion::Custom { start, len }.resolve(), expected);
         }
+        Ok(())
     }
 
     #[test]
-    fn every_alignment_preserves_address_length_and_payload() {
+    fn every_alignment_preserves_address_length_and_payload()
+    -> Result<(), Box<dyn std::error::Error>> {
         for offset in 0..4 {
             for len in 0..=9 {
-                let start = NOR_WINDOW_BASE + offset;
+                let start = NOR_WINDOW_BASE
+                    .checked_add(offset)
+                    .ok_or("start address overflow")?;
                 let mut output = Vec::new();
                 let mut next = NOR_WINDOW_BASE as usize;
                 stream(
@@ -160,8 +166,12 @@ mod tests {
                 } else {
                     (offset + len).div_ceil(4)
                 };
-                assert_eq!(next, (NOR_WINDOW_BASE + 4 * words) as usize);
+                let expected_next = NOR_WINDOW_BASE
+                    .checked_add(4 * words)
+                    .ok_or("next address overflow")?;
+                assert_eq!(next, usize::try_from(expected_next)?);
             }
         }
+        Ok(())
     }
 }

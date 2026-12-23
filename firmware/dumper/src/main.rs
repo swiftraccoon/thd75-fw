@@ -29,14 +29,14 @@
 //!    which branches to `_reset` in [`mod@crate::start`].
 //!
 //! `_reset` initializes the stack pointer, zeros `.bss`, and calls
-//! [`kmain`].
+//! `kmain`.
 //!
 //! # Safety
 //!
 //! The application denies unsafe code with local exceptions for reset
-//! assembly in [`crate::start`], static placement in [`crate::header`]
-//! and the C entry symbol [`kmain`]. The Rust streaming loop accesses
-//! registers through the safe API of `dumper-omap`.
+//! assembly in [`crate::start`] and header metadata placement in
+//! [`crate::header`]. The Rust streaming loop accesses registers through
+//! the safe API of `dumper-omap`.
 //!
 //! # Restoring the radio
 //!
@@ -51,15 +51,13 @@
 
 mod dump;
 mod framing;
-#[cfg(not(test))]
 mod header;
-#[cfg(not(test))]
 mod start;
 
 #[cfg(not(test))]
 use core::panic::PanicInfo;
 
-#[cfg(not(test))]
+#[cfg(all(target_arch = "arm", target_os = "none"))]
 use dumper_omap::uart::{BaudRate, Uart, UartId};
 
 use crate::dump::DumpRegion;
@@ -68,23 +66,15 @@ use crate::dump::DumpRegion;
 pub(crate) const REGION: DumpRegion = DumpRegion::LowNorCandidate;
 
 /// Nominal bit rate for the experimental physical UART backend.
-#[cfg(not(test))]
+#[cfg(all(target_arch = "arm", target_os = "none"))]
 pub(crate) const BAUD: BaudRate = BaudRate::B115200;
 
 /// Rust entry point. Called from `_reset` (see [`crate::start`]).
 ///
-/// The `#[unsafe(no_mangle)]` attribute is required by Rust 2024 to
-/// export the function with a stable C-ABI symbol so the asm in
-/// `start.rs` can `bl kmain`. The function body is safe Rust; the
-/// `unsafe` is *only* the attribute marker the edition mandates.
-#[cfg(not(test))]
-#[expect(
-    unsafe_code,
-    reason = "Rust 2024 requires `#[unsafe(no_mangle)]` to export a \
-              C-ABI symbol for the asm reset handler to call. The \
-              function body itself is fully safe."
-)]
-#[unsafe(no_mangle)]
+/// The reset assembly references this function through the
+/// `sym crate::kmain` operand, so no exported symbol attribute is
+/// required.
+#[cfg(all(target_arch = "arm", target_os = "none"))]
 extern "C" fn kmain() -> ! {
     // Legacy compile-only backend. UART0 is the documented main-MPU ↔
     // sub-MPU link, not a USB-C bridge. Its inherited PSC/pinmux/clock

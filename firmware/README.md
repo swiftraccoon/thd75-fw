@@ -18,12 +18,14 @@ not installed by `pip install thd75-fw`.
 
 The payload targets the TH-D75's OMAP-L138 ARM926EJ-S. Both crates use
 `armv5te-none-eabi`, a Rust Tier-3 target. The nightly toolchain pinned in
-[`rust-toolchain.toml`](rust-toolchain.toml) is required to rebuild `core`.
+[`rust-toolchain.toml`](rust-toolchain.toml) provides `rust-src` for
+`build-std = ["core"]` and `llvm-tools-preview` for `llvm-objcopy`. The
+workspace declares Rust 1.99 as its minimum.
 
 | Crate | Role |
 | --- | --- |
 | [`dumper-omap`](dumper-omap/) | Defines SoC registers and confines unsafe volatile accesses to two functions in [`registers.rs`](dumper-omap/src/registers.rs). |
-| [`dumper`](dumper/) | Streams NOR bytes in safe Rust. Startup assembly, header placement and the exported entry symbol have local lint exceptions. |
+| [`dumper`](dumper/) | Streams NOR bytes in safe Rust. Startup assembly and header metadata placement have local lint exceptions. |
 
 ## Building
 
@@ -82,11 +84,11 @@ the real-write policy and [stock recovery](../docs/FLASHING.md#stock-recovery).
 If an allowed transport is implemented, the compile-time selection in
 [`dumper/src/main.rs`](dumper/src/main.rs) controls the source bytes:
 
-- `LowNorCandidate` — CPU window `0x6000_0000..0x6020_0000` (2 MiB), the
+- `LowNorCandidate`: CPU window `0x6000_0000..0x6020_0000` (2 MiB), the
   default low-NOR region excluded from normal main-firmware updates. This region
   has been captured through the separate normal-GM route; see
   [capture evidence](CAPTURE.md#capture-evidence) for known slot boundaries.
-- `FullNor` — CPU window `0x6000_0000..0x6200_0000` (32 MiB).
+- `FullNor`: CPU window `0x6000_0000..0x6200_0000` (32 MiB).
 - `Custom { start, len }` selects an absolute CPU address and byte count.
   The stream honors unaligned starts and stops at the end of NOR.
 
@@ -97,7 +99,9 @@ D75 Boot Program V1.01.00 establishes stage-0 semantics. D75-specific byte
 positions are verified against official V1.03 update resources: vectors at
 `0x00`, FINAL_ZZZ at `0x40`, CHECKBYTES `B0 1D` at `0x62`, metadata/name at
 `0x80`, version string at `0xA0`, descriptors at `0xC0` and `0xE0`, erased
-padding through `0x1FF`, and code beginning at `0x200`. Stage 0 compares the
+padding through `0x1FF`, and code beginning at `0x200`. The shared
+[`linker.ld`](linker.ld) places this 512-byte header at the start of the image
+and asserts its size. Stage 0 compares the
 exact 32-byte FINAL_ZZZ at `0x60200040`; USB1 `0x1E26048` bit0 is required,
 while `0x1E26020` bit7 bypasses the I2C probe compare. It reads descriptor
 fields `0xC8` and `0xD0`, copies `0x300000` bytes from `0x60200000`
@@ -113,10 +117,11 @@ verification.
 
 Both crates deny unsafe code. Local `#[expect]` attributes explain the
 [volatile register operations](dumper-omap/src/registers.rs),
-[startup assembly](dumper/src/start.rs), [section placement](dumper/src/header.rs)
-and [entry symbol](dumper/src/main.rs). `Reg32::write` rejects addresses inside
-`0x6000_0000..0x6200_0000`. The post-build scan inventories NOR constants.
-Determining how the CPU uses each address still requires instruction review.
+[startup assembly](dumper/src/start.rs) and
+[header metadata placement](dumper/src/header.rs). `NorWord` clamps and aligns
+NOR accesses, and `UartRegister` derives fixed UART register addresses below
+the NOR window. The post-build scan inventories NOR constants. Determining how
+the CPU uses each address still requires instruction review.
 
 See the [format and memory-map reference](../docs/FORMAT.md), the
 [prior-work references](../docs/FORMAT.md#references-and-prior-work), and the

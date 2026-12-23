@@ -159,6 +159,10 @@ under a `0.x` minor-version-as-breaking-change policy until `1.0.0`.
   the startup timeout. Built-in lessons select the DSP mode they need.
 - The local LCD stream adds `Editor` and `Panel` views and reports Enter
   availability on items.
+- The experimental ARM dumper confines volatile access to aligned NOR words
+  and fixed UART registers, consolidates its boot metadata into one
+  linker-checked block, and requires Rust 1.99. The ARM workspace pins
+  `nightly-2026-11-08`.
 
 ### Fixed
 
