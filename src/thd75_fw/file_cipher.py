@@ -13,8 +13,8 @@ Algorithm (per hex pair at 1-based index ``i`` within a line)::
     plaintext = (xored - rolling_key) & 0xFF
     rolling_key = (rolling_key + step) & 0xFF
 
-The rolling key is *continuous* across all lines. Every line — data and
-metadata alike — advances the key. Initial values (from ``j.__init__``):
+The rolling key is *continuous* across all lines. Every line, data and
+metadata alike, advances the key. Initial values (from ``j.__init__``):
 ``key = 39``, ``step = 39``.
 """
 
@@ -92,7 +92,7 @@ def decrypt_line(line: str, state: RollingKeyState) -> tuple[str, bytes]:
 
     Args:
         line: One line of text (stripped of trailing newline).
-        state: Rolling cipher state — mutated in place.
+        state: Rolling cipher state, mutated in place.
 
     Returns:
         A ``(line_type, decrypted)`` tuple where ``line_type`` is
@@ -149,7 +149,7 @@ def decrypt_line(line: str, state: RollingKeyState) -> tuple[str, bytes]:
 
 
 def encrypt_line(plaintext: bytes, marker: str, state: RollingKeyState) -> str:
-    """Encrypt one line — the exact inverse of ``decrypt_line``.
+    """Encrypt one line, the exact inverse of ``decrypt_line``.
 
     Args:
         plaintext: The line's plaintext bytes (without the marker).
@@ -157,7 +157,7 @@ def encrypt_line(plaintext: bytes, marker: str, state: RollingKeyState) -> str:
             marks a metadata line; the updater's resource uses a hex
             digit for data lines. ``decrypt_line`` classifies a line by
             this character, so re-ciphering must preserve it exactly.
-        state: Rolling cipher state — mutated in place, advancing one
+        state: Rolling cipher state, mutated in place, advancing one
             step per byte exactly as ``decrypt_line`` does, so the two
             directions stay in sync across a continuous stream.
 

@@ -1092,7 +1092,7 @@ class TestRawFlashRegionGuardrail:
         capsys: CaptureFixture[str],
         tmp_path: Path,
     ) -> None:
-        # An image with 0xFF at the ZZZ slot has nothing to defer —
+        # An image with 0xFF at the ZZZ slot has nothing to defer, so
         # we should emit a single segment even without --single-segment.
         bin_path = tmp_path / "no-marker.bin"
         _ = bin_path.write_bytes(b"\xab" * 0x40 + b"\xff" * 32 + b"\xab" * 32)

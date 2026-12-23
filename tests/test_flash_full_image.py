@@ -9,9 +9,9 @@ anywhere.
 The rest of the session suite drives a one-segment plan whose ``$DL`` is
 exactly one chunk. That plan never runs the chunk loop past its first
 iteration, never crosses a segment boundary, and cannot observe an
-END_TRANSFER cadence at all, so a whole class of regression — a
+END_TRANSFER cadence at all, so a whole class of regression (a
 mis-derived offset, a dropped or duplicated chunk, a cluster-boundary rule
-applied to the wrong mode — passes it untouched.
+applied to the wrong mode) passes it untouched.
 
 These tests drive the real seven-segment shape at the production data unit
 and in the transfer mode the session actually negotiates:
@@ -54,8 +54,8 @@ if TYPE_CHECKING:
     from thd75_fw.flash.protocol import Frame
     from thd75_fw.flash.segments import SegmentDescriptor
 
-#: Operator-supplied plaintext artifact. ``recovery/`` is gitignored — this
-#: repository never redistributes Kenwood firmware bytes — so the full-image
+#: Operator-supplied plaintext artifact. ``recovery/`` is gitignored, and this
+#: repository never redistributes Kenwood firmware bytes, so the full-image
 #: test skips when it is absent instead of failing.
 REAL_STOCK_KEX = (
     Path(__file__).resolve().parents[1] / "recovery" / "TH-D75_V103_stock_plaintext.KEX"
@@ -202,7 +202,7 @@ def _flash_package(
         framed_acks=True,
         # Answer VERIFY_SEGMENT from the programmed bytes rather than from a
         # fixture switch. Both packages carry real $CA values, so the loader
-        # checks the reassembled image the way the radio does — which is the
+        # checks the reassembled image the way the radio does, which is the
         # only backstop the streamed mode has, since nothing acknowledges the
         # data packets themselves.
         verify_checksum=True,

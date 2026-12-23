@@ -88,7 +88,7 @@ class ByteChange:
         _validate_section(self.section)
         # bool is a subclass of int in Python, so ``isinstance(True, int)``
         # is True and pyright accepts ``bool`` where ``int`` is annotated.
-        # TOML ``true``/``false`` decode as Python bools — without this
+        # TOML ``true``/``false`` decode as Python bools. Without this
         # guard, ``expect = true`` would silently mean ``expect = 1``.
         for field_name, field_value in (
             ("offset", self.offset),
@@ -108,8 +108,8 @@ class ByteChange:
             msg = f"value must be 0..255, got {self.value}"
             raise ValueError(msg)
         if self.expect == self.value:
-            # A no-op change is almost certainly a TOML authoring bug —
-            # if the byte already holds the patched value, the change has
+            # A no-op change is almost certainly a TOML authoring bug.
+            # If the byte already holds the patched value, the change has
             # no effect and would silently mask a more substantive error
             # (e.g. a copy-paste mistake or stale rebase artifact).
             msg = (
@@ -446,7 +446,7 @@ def _verify_sha256(*, label: str, expected: str, data: bytes) -> None:
 class PatchVerificationError(ValueError):
     """A patch's expected byte did not match the firmware.
 
-    Raised by the engine before any write — failure is naturally atomic
+    Raised by the engine before any write, so failure is naturally atomic
     (no output is produced if any change's ``expect`` mismatches).
     Carries the offset and the actual vs expected byte so a caller can
     report or handle the mismatch without parsing the message string.
@@ -606,7 +606,7 @@ def parse_patch(toml_text: str) -> Patch:
     """
     try:
         # Typed with the top value type so every field access must narrow
-        # via isinstance — untrusted TOML must not bypass static checks.
+        # via isinstance, so untrusted TOML must not bypass static checks.
         document: dict[str, object] = tomllib.loads(toml_text)
     except tomllib.TOMLDecodeError as exc:
         msg = f"invalid TOML: {exc}"
@@ -868,7 +868,7 @@ def _parse_run_change(
 def _change_byte(value: object, label: str, field: str) -> int:
     """Return the integer ``field`` (``expect`` or ``value``) of a change table.
 
-    bool is a subclass of int — TOML ``true``/``false`` decode as Python
+    bool is a subclass of int, and TOML ``true``/``false`` decode as Python
     bools. Reject explicitly so ``expect = true`` does not silently mean
     ``expect = 1``.
 

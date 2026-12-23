@@ -202,7 +202,7 @@ def validate_main_firmware_region(flash_start_addr: int, length: int) -> None:
     :data:`MAIN_FIRMWARE_REGION_END` (spilling out of the slot).
 
     This is intentionally separate from
-    :class:`SegmentDescriptor.__post_init__` — `.KEX` files supplied
+    :class:`SegmentDescriptor.__post_init__`. `.KEX` files supplied
     by the vendor include small finalization overlays within the main
     envelope, and the generic structure should preserve the exact KEX.
     The CLI calls this
@@ -288,27 +288,27 @@ _STOCK_MAIN_FLAT_IMAGE: Final[FlatImageOptions] = FlatImageOptions()
 class SegmentDescriptor:
     """Payload of the 0x40 SETUP_SEGMENT verb (14 KEX-tagged fields)."""
 
-    flash_start_addr: int  # u32  — $SA
-    data_length: int  # u32  — $DL
-    erase_length: int  # u32  — $EL
-    target_type_mask: int  # u64  — $TT
-    erase_wait_seconds: int  # u32  — $ET
-    expected_before_checksum: int  # u16  — $CB
-    expected_after_checksum: int  # u16  — $CA
-    checksum_start_offset: int  # u32  — $CS
-    checksum_length: int  # u32  — $CL
-    checksum_wait_seconds: int  # u32  — $CT
-    version_start_offset: int  # u32  — $VS
-    version_length: int  # u32  — $VL
-    version_check_bytes: bytes  # u8[] — $VA
+    flash_start_addr: int  # u32, $SA
+    data_length: int  # u32, $DL
+    erase_length: int  # u32, $EL
+    target_type_mask: int  # u64, $TT
+    erase_wait_seconds: int  # u32, $ET
+    expected_before_checksum: int  # u16, $CB
+    expected_after_checksum: int  # u16, $CA
+    checksum_start_offset: int  # u32, $CS
+    checksum_length: int  # u32, $CL
+    checksum_wait_seconds: int  # u32, $CT
+    version_start_offset: int  # u32, $VS
+    version_length: int  # u32, $VL
+    version_check_bytes: bytes  # u8[], $VA
     #: Host-side chunk-size hint from the KEX file's ``$DU`` tag.
-    #: This is NOT part of the on-wire descriptor — the radio reads
+    #: This is NOT part of the on-wire descriptor. The radio reads
     #: chunk_size from the SEND_CHUNK payload header (vendor stamps
     #: every chunk with the same value). ``$DU`` is the value the
     #: vendor uses for THIS segment: stock V1.03 uses ``1024`` for
     #: the five real-data segments and ``$DL`` (== single-chunk) for
     #: the two sub-sector overlay segments. ``None`` means "fall
-    #: back to the FlashSession's ``chunk_size`` default" — used by
+    #: back to the FlashSession's ``chunk_size`` default". It is used by
     #: ``for_flat_image`` / ``for_unerased_overlay`` constructors
     #: where there is no KEX to read $DU from.
     chunk_size: int | None = None
@@ -422,7 +422,7 @@ class SegmentDescriptor:
 
         Parses the block's metadata lines (``$SA=...``, ``$DL=...``, etc.)
         into the typed fields. The KexBlock's ``records`` bytes are
-        NOT part of the descriptor — those are the per-chunk payloads
+        NOT part of the descriptor. Those are the per-chunk payloads
         sent later via verb 0x43 SEND_CHUNK.
 
         ``$DU``, ``$DC``, and ``$EM`` are parsed here alongside the wire
@@ -551,7 +551,7 @@ class SegmentDescriptor:
         skip the sector erase that would otherwise wipe the surrounding
         firmware bytes we just wrote.
 
-        ``checksum_length = 0`` — empirically required for sub-sector
+        ``checksum_length = 0``, empirically required for sub-sector
         overlay segments. The decompiled official Kenwood TH-D75
         firmware updater has explicit logic that **skips the
         VERIFY_SEGMENT step entirely when the descriptor's $CL field
@@ -560,7 +560,7 @@ class SegmentDescriptor:
         $CL = length on an overlay forces the radio to checksum the
         flashed bytes and compare to our expected_after_checksum,
         which appears to use a different algorithm for sub-sector
-        verifies than the standard $CA — we verified that
+        verifies than the standard $CA. We verified that
         firmware_checksum() matches every real-data segment's $CA in
         the stock KEX (segments 0-4) but produces a different value
         than what stock has for segments 5 and 6. Skipping the verify
@@ -636,7 +636,7 @@ def split_for_safe_zzz_flash(
     Args:
         flash_start_addr: CPU-visible NOR address the image will be
             written to (e.g. ``0x60200000`` for the main-firmware
-            slot — the OMAP-L138 maps NOR through its EMIFA chip-
+            slot. The OMAP-L138 maps NOR through its EMIFA chip-
             select at base ``0x60000000``, so the stock V1.03 KEX's
             $SA fields use the form ``0x60xxxxxx``). The CLI takes
             the NOR-relative form from the user and adds
@@ -765,12 +765,12 @@ def _parse_metadata_tags(metadata: tuple[bytes, ...]) -> dict[str, object]:
     Returns a dict keyed by the bare tag (e.g. ``"SA"``). Value
     formats recognised:
 
-    * Plain integers — ``$DL=0x280000`` or ``$ET=5``; accepts
+    * Plain integers, ``$DL=0x280000`` or ``$ET=5``; accepts
       ``0x``-prefixed hex or decimal.
-    * Quoted hex numerals — ``$TT="0F 00 00 00 00 00 00 00"``; the stock
+    * Quoted hex numerals, ``$TT="0F 00 00 00 00 00 00 00"``; the stock
       Kenwood KEX format for the 64-bit target_type_mask. Decoded via
       :func:`_parse_quoted_hex_u64`.
-    * ``$VA`` — its quoted string contents are kept as bytes (under
+    * ``$VA``, its quoted string contents are kept as bytes (under
       ``"VA_bytes"``), with the surrounding KEX quotes removed exactly
       as the official updater does; the original text remains under
       ``"VA"`` for diagnostics.
@@ -813,6 +813,6 @@ def _parse_metadata_tags(metadata: tuple[bytes, ...]) -> dict[str, object]:
         if as_hex_u64 is not None:
             out[tag] = as_hex_u64
             continue
-        # Unrecognised — keep as string for diagnostics.
+        # Unrecognised, keep as string for diagnostics.
         out[tag] = value_text
     return out

@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Swift Raccoon
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Vendor parity tests — verb payloads.
+"""Vendor parity tests for the verb payloads.
 
 Pins the per-verb payload byte layouts against vendor cites in n.cs
 (SEND_CHUNK), f.cs (ENTER_PROGRAM / COMPLETE_UPDATE / BAUD_AND_ACK
@@ -156,7 +156,7 @@ def test_send_chunk_offset_is_segment_relative_not_absolute() -> None:
     """vendor: n.cs SEND_CHUNK offset is segment-relative.
 
     It starts at 0 for each new BEGIN_TRANSFER segment. Our session.py:552
-    uses `range(0, max(len(data), 1), chunk_size)` — also segment-relative.
+    uses `range(0, max(len(data), 1), chunk_size)`, also segment-relative.
     """
     chunk_size = 256
     for chunk_idx, expected_offset in enumerate(range(0, 1024, chunk_size)):
@@ -191,5 +191,5 @@ def test_setup_segment_payload_is_segment_descriptor_wire_form() -> None:
     # The contract assertion is structural (no descriptor construction
     # here; field-by-field testing belongs in descriptor.py parity test).
     # We assert that the SegmentDescriptor class exposes a to_wire method
-    # producing bytes — the wire format itself is checked elsewhere.
+    # producing bytes. The wire format itself is checked elsewhere.
     assert hasattr(SegmentDescriptor, "to_wire")

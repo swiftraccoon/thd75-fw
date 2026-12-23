@@ -32,7 +32,7 @@ def _make_db(entry_count: int, segment_sizes: list[int]) -> bytes:
         cumulative += size
         struct.pack_into("<I", header, _INDEX_TABLE_OFFSET + i * 4, cumulative)
 
-    # Audio data — one fill byte per segment
+    # Audio data, one fill byte per segment
     audio = bytearray()
     for size in segment_sizes:
         audio.extend(b"\x10" * size)

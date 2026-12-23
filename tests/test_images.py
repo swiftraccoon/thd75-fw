@@ -34,7 +34,7 @@ def _make_image_db(png_count: int) -> bytes:
     struct.pack_into("<I", header, 0x24, 1)
     struct.pack_into("<I", header, 0x28, 0x30)
 
-    # Offset table — one entry per PNG
+    # Offset table, one entry per PNG
     table = bytearray(table_size)
     for i in range(png_count):
         offset = first_png_offset + i * len(_MINIMAL_PNG)

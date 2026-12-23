@@ -278,7 +278,7 @@ class TestFromKexBlock:
 
 
 class TestForFlatImage:
-    """SegmentDescriptor.for_flat_image — wrap a raw .bin as a single segment."""
+    """SegmentDescriptor.for_flat_image wraps a raw .bin as a single segment."""
 
     def test_minimal_image_has_correct_metadata(self) -> None:
         image = b"\x00\x01\x02\x03"  # 4 bytes; checksum = 0x0100 + 0x0302 = 0x0402
@@ -508,7 +508,7 @@ class TestForUnerasedOverlay:
         )
         assert descriptor.data_length == 32
         # checksum_length=0 matches the stock V1.03 vendor pattern
-        # for sub-sector overlays — the decompiled .NET updater has
+        # for sub-sector overlays. The decompiled .NET updater has
         # explicit logic (f.cs::case 9) that skips VERIFY_SEGMENT
         # when $CL is zero, and every overlay segment in the stock
         # KEX (segments 5 and 6) uses $CL=0. Forcing VERIFY on an
@@ -699,8 +699,8 @@ class TestQuotedHexBytesParsing:
 
     The stock Kenwood TH-D75 V1.03 KEX uses the format
     ``$TT="0F 00 00 00 00 00 00 00"`` for the 64-bit target_type_mask
-    — a double-quoted, space-separated hex numeral whose spacing is
-    cosmetic, not a plain integer literal. Our parser must accept both
+    (a double-quoted, space-separated hex numeral whose spacing is
+    cosmetic, not a plain integer literal). Our parser must accept both
     forms, or the recovery KEX won't load via thd75-flash.
     """
 
@@ -772,7 +772,7 @@ class TestRecoveryDocConsistency:
         # operator one number while the code accepts another.
         expected = f"0x{MAIN_FIRMWARE_REGION_START:08X}".lower()
         assert expected in doc.lower(), (
-            f"FLASHING.md does not mention {expected} — has the "
+            f"FLASHING.md does not mention {expected}. Has the "
             f"region layout changed without updating the runbook?"
         )
 

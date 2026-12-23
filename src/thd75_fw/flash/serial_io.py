@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Swift Raccoon
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Thin pyserial wrapper — the single I/O boundary of the flasher.
+"""Thin pyserial wrapper, the single I/O boundary of the flasher.
 
-Replaceable in tests via duck typing — ``MockRadio`` (see
+Replaceable in tests via duck typing. ``MockRadio`` (see
 ``tests/fixtures/mock_radio.py``) implements the same methods.
 """
 
@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-import serial  # pyserial — types-pyserial in dev for stubs
+import serial  # pyserial, types-pyserial in dev for stubs
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -196,7 +196,7 @@ class SerialIO:
             # preventing an infinite deadlock on a truly stuck
             # device.
             write_timeout=_WRITE_TIMEOUT_SECONDS,
-            # 8N1 with no flow control — these are the System.IO.Ports
+            # 8N1 with no flow control. These are the System.IO.Ports
             # SerialPort defaults the .NET updater relies on (it sets
             # only DtrEnable, WriteBufferSize, WriteTimeout; everything
             # else inherits SerialPort defaults: DataBits=8, Parity=
@@ -219,7 +219,7 @@ class SerialIO:
         # SerialPort wrapper asserts DTR by default after Open(), so
         # the Windows builds didn't need this explicit step).
         #
-        # RTS is intentionally NOT asserted — the .NET updater's
+        # RTS is intentionally NOT asserted. The .NET updater's
         # SerialPort.Handshake defaults to None, which leaves
         # RtsEnable=false. The radio's FLDM loader does not appear
         # to inspect RTS at all; toggling it has no observed effect
@@ -281,7 +281,7 @@ class SerialIO:
         loops on ``select`` and returns the moment the *n*-th byte lands;
         every other exit from that loop is the port timeout expiring
         (``serialposix.py`` ``Serial.read``). Requesting more than the loader
-        is going to send therefore does not "read whatever is there" — it
+        is going to send therefore does not "read whatever is there". It
         parks in ``select`` until the timeout, then returns the short result.
 
         That is what made the data phase cost a fixed timeout per reply. The
@@ -385,8 +385,8 @@ class ReferenceSerialIO:
 
     Everything the reference does, this does, in the same order:
 
-    * open with ``timeout=0.25``, ``write_timeout=1``, 8N1, and *nothing else*
-      — no ``exclusive``, no explicit ``dtr``, no ``rtscts``/``dsrdtr``
+    * open with ``timeout=0.25``, ``write_timeout=1``, 8N1, and *nothing else*,
+      with no ``exclusive``, no explicit ``dtr``, no ``rtscts``/``dsrdtr``
       keywords, so every remaining line setting is whatever ``pyserial``
       applies at open;
     * ``reset_input_buffer()`` then ``reset_output_buffer()`` immediately

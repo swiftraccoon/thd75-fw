@@ -41,7 +41,7 @@ def load(exe_path: Path) -> str:
 
     The resource is scanned out of ``exe_path`` itself. A previous
     version of this loader silently preferred a sibling ILSpy-extracted
-    text file when one existed next to the requested ``.exe`` — that
+    text file when one existed next to the requested ``.exe``. That
     auto-discovery would silently bypass the requested updater and is
     a firmware-version footgun (e.g. ``thd75-extract V1.05.exe`` could
     return V1.03 content if a sibling text file from a prior session
@@ -83,8 +83,8 @@ def replace(exe_data: bytes, new_resource: str) -> bytes:
     """Return ``exe_data`` with its embedded firmware resource replaced.
 
     The resource is overwritten in place, so ``new_resource`` must encode
-    to exactly the same number of ASCII bytes as the resource it replaces
-    — keeping every other PE offset (and the managed resource's own
+    to exactly the same number of ASCII bytes as the resource it replaces,
+    keeping every other PE offset (and the managed resource's own
     length prefix) untouched.
 
     Args:
@@ -104,7 +104,7 @@ def replace(exe_data: bytes, new_resource: str) -> bytes:
     if len(replacement) != end - start:
         msg = (
             f"replacement resource is {len(replacement):,} bytes but the "
-            f"original is {end - start:,} — an in-place splice needs an "
+            f"original is {end - start:,}, and an in-place splice needs an "
             f"exact length match"
         )
         raise ValueError(msg)
@@ -120,7 +120,7 @@ def _find_resource_span(data: bytes) -> tuple[int, int]:
     """Locate the embedded firmware resource within PE bytes.
 
     The resource is a contiguous ASCII text region of ``$``-prefixed
-    metadata lines interleaved with hex data lines — ~42 MB of the 43 MB
+    metadata lines interleaved with hex data lines, ~42 MB of the 43 MB
     executable.
 
     Returns:
@@ -144,10 +144,10 @@ def _find_resource_span(data: bytes) -> tuple[int, int]:
         if not _is_resource_line(data[candidate_start:line_end]):
             continue
 
-        # Found a candidate — scan forward for the end of the region.
+        # Found a candidate. Scan forward for the end of the region.
         end: int = _find_end(data, line_end)
         # Strict ASCII: the resource is pure ASCII hex/$ markers. A
-        # UnicodeDecodeError means a false-positive region — keep looking.
+        # UnicodeDecodeError means a false-positive region. Keep looking.
         try:
             text: str = data[candidate_start:end].decode("ascii", errors="strict")
         except UnicodeDecodeError:

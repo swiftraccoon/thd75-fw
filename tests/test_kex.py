@@ -621,7 +621,7 @@ class TestPatchKex:
         intel_hex_record: IntelHexRecordBuilder,
     ) -> None:
         # Image carries 0x1B at offset 1; declare expect=0x99 to force
-        # a mismatch — the engine must abort with the structured
+        # a mismatch. The engine must abort with the structured
         # PatchVerificationError, not a generic ValueError, and not
         # silently apply the patch.
         text = _firmware_resource(
@@ -639,7 +639,7 @@ class TestPatchKex:
         intel_hex_record: IntelHexRecordBuilder,
     ) -> None:
         # If a later change's expect mismatches, the function must raise
-        # *without* returning a half-applied buffer — atomicity is a
+        # *without* returning a half-applied buffer. Atomicity is a
         # documented invariant (patch.py module docstring).
         text = _firmware_resource(
             encrypt_resource, intel_hex_record, b"\x1b\x1b\x1b\x1b"
@@ -659,7 +659,7 @@ class TestPatchKex:
         intel_hex_record: IntelHexRecordBuilder,
     ) -> None:
         # An offset that lies past the end of the FIRMWARE image is
-        # surfaced as a ValueError via intel_hex.patch_image — not
+        # surfaced as a ValueError via intel_hex.patch_image, not
         # silently dropped (which would be the silent-failure mode
         # the v0.1.0 release set out to eliminate).
         text = _firmware_resource(
@@ -716,7 +716,7 @@ class TestPatchKex:
     ) -> None:
         # $CL declares a region larger than the actual image. Python
         # slicing would silently truncate, producing a $CA computed
-        # over fewer bytes than the radio's verifier will sum — brick
+        # over fewer bytes than the radio's verifier will sum. Brick
         # risk. Refuse loudly.
         records = intel_hex_record(4, 0, 0x00, b"\x1b\x1b\x1b\x1b") + intel_hex_record(
             0, 0, 0x01
@@ -749,7 +749,7 @@ _REAL_RESOURCE = (
 class TestPatchKexRealResource:
     """End-to-end against the real V1.03 updater resource.
 
-    Applies the front-panel PF-key Screen Capture patch — flat-image offsets
+    Applies the front-panel PF-key Screen Capture patch. Flat-image offsets
     0x10444 and 0x104B8, each 0x1B -> 0x33. Skipped where ref/ is
     unavailable (e.g. CI).
     """
@@ -882,7 +882,7 @@ class TestPatchResource:
         intel_hex_record: IntelHexRecordBuilder,
     ) -> None:
         # A resource whose $CA is already correct: patching nothing must
-        # reproduce it exactly — proving blank lines, CRLF endings and
+        # reproduce it exactly, proving blank lines, CRLF endings and
         # hex-digit markers all survive the decrypt/re-encrypt cycle.
         image = b"\x1b\x1b\x1b\x1b"
         payload = bytes([4, 0, 0, 0x00]) + image
@@ -1002,7 +1002,7 @@ class TestPatchResource:
         encrypt_resource: EncryptResource,
         intel_hex_record: IntelHexRecordBuilder,
     ) -> None:
-        # Same atomicity / safety guarantee as patch_kex — and applies
+        # Same atomicity / safety guarantee as patch_kex, and applies
         # via the same intel_hex.patch_image path.
         resource = _firmware_resource(
             encrypt_resource, intel_hex_record, b"\x1b\x1b\x1b\x1b"
@@ -1066,7 +1066,7 @@ class TestRepackRealExe:
         assert len(patched_exe) == len(exe)
         assert extract(patched_exe) == patched_resource
 
-        # Surgical: the 42 MB resource changes in exactly three lines —
+        # Surgical: the 42 MB resource changes in exactly three lines,
         # the two front-panel PF-key decoder records and $CA.
         original_lines = original_resource.split("\n")
         patched_lines = patched_resource.split("\n")

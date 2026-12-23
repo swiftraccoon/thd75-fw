@@ -65,7 +65,7 @@ class ParseResult:
     Frozen so consumers can't accidentally mutate ``data`` or ``errors``
     and confuse "parser produced this" with "parser was told this".
     A non-empty ``errors`` tuple means the stream had problems even if
-    ``data`` looks plausible — always check it.
+    ``data`` looks plausible. Always check it.
     """
 
     data: bytes
@@ -82,7 +82,7 @@ class Record:
     read from. ``base_address`` is the extended-linear base in effect
     when this record was reached, so a data record's flat-image offset
     is ``base_address + address``. ``start`` is the record's byte offset
-    within the stream — the anchor for an in-place edit.
+    within the stream, the anchor for an in-place edit.
     """
 
     start: int
@@ -100,13 +100,13 @@ def parse(raw: bytes) -> ParseResult:
     Args:
         raw: Binary data containing sequential Intel HEX records.
              This is the *decoded* stream after cipher decryption and
-             hex-to-binary conversion — not textual ``:``-prefixed lines.
+             hex-to-binary conversion, not textual ``:``-prefixed lines.
 
     Returns:
         A ``ParseResult`` with the reconstructed firmware binary,
         base address at parse end, record count, and any parse errors.
         Callers must check ``errors`` to detect truncation, unknown
-        record types, or other corruption — these no longer fail
+        record types, or other corruption. These no longer fail
         silently in the parser.
 
     """
@@ -227,8 +227,8 @@ def _stream_end_errors(
 
     Trailing bytes that did not form a complete record (and are not pure
     padding) are a sign of truncation or stream corruption. Failing that, a
-    stream holding records but no EOF marker is itself a truncation signal —
-    even when it ends exactly at a record boundary — unless an earlier error
+    stream holding records but no EOF marker is itself a truncation signal,
+    even when it ends exactly at a record boundary, unless an earlier error
     already flags the stream. The radio's loader relies on EOF; the absence
     of one is silent corruption.
     """
@@ -255,7 +255,7 @@ def iter_records(raw: bytes) -> Iterator[Record]:
     """Walk a packed Intel HEX stream, yielding one ``Record`` per record.
 
     Unlike ``parse``, which reconstructs a flat image, this preserves
-    record boundaries — needed to edit a specific record in place or to
+    record boundaries, needed to edit a specific record in place or to
     re-emit the stream as textual ``:``-prefixed lines.
 
     Args:
@@ -270,7 +270,7 @@ def iter_records(raw: bytes) -> Iterator[Record]:
     Raises:
         ValueError: if a record's declared length exceeds the bytes
             remaining in the stream. Truncation would otherwise
-            silently lose every later record — and the asymmetry
+            silently lose every later record, and the asymmetry
             with ``parse`` (which reports truncation via
             ``ParseResult.errors``) is the kind of silent failure
             this codebase exists to surface.
@@ -310,7 +310,7 @@ def iter_records(raw: bytes) -> Iterator[Record]:
 def to_text_lines(raw: bytes) -> list[str]:
     """Re-emit a packed Intel HEX stream as textual ``:``-prefixed lines.
 
-    Each record becomes one ``:LLAAAATT...CC`` line of uppercase hex —
+    Each record becomes one ``:LLAAAATT...CC`` line of uppercase hex,
     the one-record-per-line form a plaintext .KEX firmware file uses,
     and the form the updater's record parser consumes.
 
@@ -333,7 +333,7 @@ def record_checksum(payload: bytes) -> int:
     """Compute the checksum byte for an Intel HEX record.
 
     Args:
-        payload: Every byte of a record *except* the checksum — the
+        payload: Every byte of a record *except* the checksum, the
             count byte, the two address bytes, the type byte, and the
             data bytes. For a TH-D75 packed record this is the record
             slice with its final byte dropped.
@@ -341,7 +341,7 @@ def record_checksum(payload: bytes) -> int:
     Returns:
         The checksum byte: the two's-complement of the sum of
         ``payload`` modulo 256. Appended to ``payload`` it makes the
-        whole record sum to zero — the invariant that must be
+        whole record sum to zero, the invariant that must be
         restored after editing a data byte.
 
     """
@@ -363,7 +363,7 @@ def patch_image(raw: bytes, changes: Iterable[ByteChange]) -> bytes:
             ``change.section``.
 
     Returns:
-        The patched packed stream — same length and record layout as
+        The patched packed stream, same length and record layout as
         ``raw``, differing only in the patched data bytes and their
         records' checksum bytes.
 

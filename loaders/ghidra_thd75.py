@@ -29,7 +29,7 @@ Other extracted sections are mapped to their CPU-visible NOR addresses
 ``REBASE_TO_ANALYSIS_ADDRESS = False`` below to keep file-offset zero.
 
 For FIRMWARE: also marks the 7 active ARM exception vectors as code, names
-them, and disassembles. Other sections are data blobs — pointed at
+them, and disassembles. Other sections are data blobs. Point them at
 the right `thd75-fw` CLI tool for structured access.
 """
 

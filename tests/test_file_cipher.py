@@ -136,7 +136,7 @@ class TestDecryptResource:
 
     def test_corrupt_line_propagates(self) -> None:
         # Cipher stream corruption inside decrypt_resource must not
-        # be silently swallowed — fail loud or risk silent corruption
+        # be silently swallowed. Fail loud or risk silent corruption
         # of every subsequent line via a desynced rolling key.
         with pytest.raises(ValueError, match="Non-hex characters"):
             _ = decrypt_resource("$AABB\nDABZZ\n")
@@ -185,7 +185,7 @@ class TestMultiBlockContinuity:
         # continuous across all lines, including the $-prefixed boundary
         # between blocks. If decrypt_resource accidentally reset the key
         # on a new $ line, block B would decrypt to garbage.
-        # Same plaintext in both blocks — but the encryption is
+        # Same plaintext in both blocks, but the encryption is
         # different bytes because the rolling key has advanced.
         # Decryption must produce identical plaintext for both.
         plaintext = b"REPEATME"

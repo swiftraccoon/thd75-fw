@@ -4,7 +4,7 @@
 """Shared pytest fixtures for the thd75-fw test suite.
 
 This module is auto-discovered by pytest. Tests can request any
-fixture defined here by adding it as a parameter — no explicit import
+fixture defined here by adding it as a parameter, with no explicit import
 needed.
 """
 
@@ -42,8 +42,8 @@ class IntelHexRecordBuilder(Protocol):
 # ── Opt-in slow tests ───────────────────────────────────────────────
 #
 # One test drives the complete ~15.3 MB stock package through the flash
-# session. It is worth running deliberately — it is the only end-to-end
-# check against the real artifact — but it costs seconds of host CPU per
+# session. It is worth running deliberately. It is the only end-to-end
+# check against the real artifact, but it costs seconds of host CPU per
 # run, so it stays out of the default suite behind ``--run-slow``.
 
 

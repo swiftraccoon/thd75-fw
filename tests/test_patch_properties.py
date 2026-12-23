@@ -13,14 +13,14 @@ engine claims:
    offset equals the change's ``value``; every other byte is
    unchanged.
 3. **Record checksum validity.** After patching, every Intel HEX
-   record still sums to zero modulo 256 — the invariant the radio's
+   record still sums to zero modulo 256, the invariant the radio's
    record loader relies on.
 4. **Atomic verification.** Re-applying an already-applied patch
    trips ``PatchVerificationError`` (because the ``expect`` byte was
    what we wrote last time, not what's there now).
 
 Hypothesis catches a much wider class of bugs than enumerated
-example tests — anything from off-by-one offsets to overflow in
+example tests, anything from off-by-one offsets to overflow in
 the checksum recomputation.
 """
 
@@ -126,8 +126,8 @@ def test_every_record_checksum_remains_valid(
     image, changes = image_and_changes
     raw = _build_single_record_stream(image)
     out = patch_image(raw, changes)
-    # Every record (including the unchanged EOF) must still sum to zero
-    # — patch_image is required to recompute checksums of records it
+    # Every record (including the unchanged EOF) must still sum to zero.
+    # patch_image is required to recompute checksums of records it
     # touches, and leave others alone.
     for rec in iter_records(out):
         whole = out[rec.start : rec.start + 4 + rec.byte_count + 1]
@@ -147,7 +147,7 @@ def test_double_apply_trips_verification(
     raw = _build_single_record_stream(image)
     once = patch_image(raw, changes)
     # The second application sees the patched bytes as ``actual`` but
-    # the patch declares the *original* bytes as ``expect`` — they
+    # the patch declares the *original* bytes as ``expect``. They
     # disagree by construction, so the engine must abort.
     with pytest.raises(PatchVerificationError):
         _ = patch_image(once, changes)

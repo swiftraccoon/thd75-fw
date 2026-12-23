@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Swift Raccoon
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Vendor parity tests — verb opcodes.
+"""Vendor parity tests for the verb opcodes.
 
 Parses the vendor `b.cs` enum (22 entries) and asserts our `Verb`,
 `AckCode`, `NakSubcode`, and `UNLOCK_REPLY` constants line up.
@@ -196,7 +196,7 @@ def test_select_target_opcode_is_0xa3_per_b_cs_u() -> None:
     """vendor: b.cs:23 (`u = 163`).
 
     RE finding: 'SELECT_TARGET (0xA3): hardware-tested on D75
-    V1.03 — returns framed NAK 0x15 0x01 ... AND triggers radio display
+    V1.03. Returns framed NAK 0x15 0x01 ... AND triggers radio display
     "Error Data Error!!".' We deliberately do NOT send this verb, but
     we define the opcode for completeness/diagnostic.
     """

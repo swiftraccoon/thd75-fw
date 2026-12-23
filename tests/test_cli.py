@@ -307,9 +307,9 @@ class TestExtractEndToEnd:
     ) -> None:
         # Tiny firmware: 4 bytes. We don't use an extended-linear-address
         # record, so Intel HEX addresses are interpreted as 16-bit offsets
-        # within the section blob — the data lands at offset 0, producing
+        # within the section blob. The data lands at offset 0, producing
         # a 4-byte output file. The flash address comes from $SA=, used
-        # only for the filename (FIRMWARE_0x00200000.bin) — not for the
+        # only for the filename (FIRMWARE_0x00200000.bin), not for the
         # in-memory buffer offset.
         firmware_payload = b"\xde\xad\xbe\xef"
         data_record = intel_hex_record(4, 0, 0x00, firmware_payload)
@@ -776,7 +776,7 @@ class TestExtractEndToEnd:
         encrypt_resource: EncryptResource,
         intel_hex_record: IntelHexRecordBuilder,
     ) -> None:
-        # Block has data but no $SA= line — CLI should produce a clean
+        # Block has data but no $SA= line. The CLI should produce a clean
         # error message via _extract_flash_address rather than a traceback.
         non_sa_metadata = b"$NOT_A_SA_LINE"
         records = (
@@ -1025,7 +1025,7 @@ class TestPatch:
         assert exc_info.value.code == 1
         err = capsys.readouterr().err
         assert "not found" in err
-        # User sees the available catalog names — helps recover.
+        # User sees the available catalog names, which helps recover.
         assert "pf-screen-capture" in err
         # Atomic: no output file written on failure.
         assert not out_path.exists()
@@ -1039,7 +1039,7 @@ class TestPatch:
         intel_hex_record: IntelHexRecordBuilder,
     ) -> None:
         # Build a resource whose FIRMWARE bytes at 0x10444/0x104B8 are
-        # NOT 0x1B — the catalog patch's expect — and check that the
+        # NOT 0x1B (the catalog patch's expect), and check that the
         # CLI refuses, exits non-zero, and creates no .KEX output.
         extended = intel_hex_record(2, 0, 0x04, b"\x00\x01")
         record_a = intel_hex_record(1, 0x0444, 0x00, b"\xaa")  # wrong byte
@@ -1079,7 +1079,7 @@ class TestPatch:
             main_patch()
         assert exc_info.value.code == 1
         err = capsys.readouterr().err
-        # Error names both the expected and actual bytes — operator
+        # Error names both the expected and actual bytes, so the operator
         # can immediately tell whether their firmware is "wrong
         # version" vs "already patched" vs "corrupt".
         assert "expected 0x1B" in err

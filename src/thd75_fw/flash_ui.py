@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Swift Raccoon
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Rich-based ProgressListener — renders FlashSession events to a live UI."""
+"""Rich-based ProgressListener that renders FlashSession events to a live UI."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ class RichProgressListener:
             # or not it matches. No arm below overlaps it, so the order can
             # be chosen by frequency.
             case SegmentChunkSent():
-                # Don't print every chunk — too noisy for multi-MB segments.
+                # Don't print every chunk, too noisy for multi-MB segments.
                 pass
             case (
                 HandshakeStarted()
@@ -167,7 +167,7 @@ class RichProgressListener:
                 )
             case FlashCompleted(bytes_written=n, elapsed_seconds=t):
                 self._console.print(
-                    f"\n[green]✓ Flash complete[/green] in {t:.0f}s — "
+                    f"\n[green]✓ Flash complete[/green] in {t:.0f}s, "
                     f"{n:,} bytes written",
                 )
 

@@ -9,13 +9,13 @@ token (no XOR) and an encrypted 11-byte token of the shape
 PC clock). The official Kenwood TH-D75 firmware updater uses only
 the encrypted path; this module mirrors that choice. The D75 XOR-
 key derivation formula sums the model-name constant ``"TH-D75  "``
-(byte sum ``0xB9``) into the key — see :func:`derive_xor_key`.
+(byte sum ``0xB9``) into the key. See :func:`derive_xor_key`.
 
 Two distinct things were historically conflated under the name
 ``EXPECTED_REPLY``:
 
 * The **wire reply** the loader actually sends back after accepting
-  unlock — two raw bytes ``0x16 0x06``. Now :data:`UNLOCK_REPLY`.
+  unlock, two raw bytes ``0x16 0x06``. Now :data:`UNLOCK_REPLY`.
   Verified on real D75 V1.03 hardware: these arrive in this order,
   not XOR-scrambled, after a successful keyed unlock.
 * The **XOR-key derivation string** ``"TH-D75  "`` whose byte sum
@@ -37,17 +37,17 @@ MAGIC: Final[bytes] = b"Thd75tw"
 _PROBE_PREFIX_LENGTH: Final[int] = 2
 
 #: The CLEARTEXT unlock magic. The FLDM loader supports two unlock
-#: paths: cleartext (this constant — 7 bytes ``"FPROMOD"``) and
+#: paths: cleartext (this constant, 7 bytes ``"FPROMOD"``) and
 #: encrypted (the 11-byte ``MAGIC`` above with two timestamp bytes
 #: appended). After cleartext unlock, the framed protocol runs with
-#: XOR key 0 (no encryption) — which sidesteps the entire D75 4-step
+#: XOR key 0 (no encryption), which sidesteps the entire D75 4-step
 #: cipher complexity. The local D75 V1.03 hardware run verified this
 #: path at 576000 baud. OpenWood independently documents it on D74;
 #: that project is not evidence for other D75 baud rates.
 CLEARTEXT_MAGIC: Final[bytes] = b"FPROMOD"
 
 #: The XOR-key derivation string. Its byte sum (``0xB9``) is the XOR
-#: constant in the key formula — see :func:`derive_xor_key`. NOT a
+#: constant in the key formula. See :func:`derive_xor_key`. NOT a
 #: wire reply; the loader never sends these bytes back. The constant
 #: itself is the model-name string the official Kenwood TH-D75
 #: firmware updater sums when computing the per-session XOR key.
@@ -56,11 +56,11 @@ _DERIVATION_STRING: Final[bytes] = b"TH-D75  "
 #: The bytes the FLDM loader actually sends on the wire after
 #: accepting an unlock probe:
 #:
-#: * ``0x16`` — unlock ACK (loader accepted the unlock token)
-#: * ``0x06`` — mode-change OK (loader entered programming mode,
+#: * ``0x16``, unlock ACK (loader accepted the unlock token)
+#: * ``0x06``, mode-change OK (loader entered programming mode,
 #:   ready for framed FLDM commands)
 #:
-#: Both are **raw bytes** — they are not XOR-scrambled, even after
+#: Both are **raw bytes**. They are not XOR-scrambled, even after
 #: the keyed-unlock path. Verified on real D75 V1.03 hardware. The
 #: two bytes may arrive separately; :func:`perform_handshake`
 #: accumulates until both are received or the per-baud timeout fires.
@@ -70,8 +70,8 @@ UNLOCK_REPLY: Final[bytes] = b"\x16\x06"
 #: matches the official Kenwood TH-D75 firmware updater's primary
 #: ladder (verified in ``f.cs`` lines 602-627: state transitions
 #: ``.c → .d → .g → .h → .b`` map to 19200 → 4800 → 38400 → 57600
-#: → 9600). Real D75 V1.03 hardware in FPM responds at 19200 — the
-#: first ladder entry — so subsequent rates are exercised only when
+#: → 9600). Real D75 V1.03 hardware in FPM responds at 19200, the
+#: first ladder entry, so subsequent rates are exercised only when
 #: the radio is in an unusual state. The vendor additionally has
 #: fallback paths for 2400 and 1200 baud (states ``.e`` and ``.f``)
 #: that fire only after the primary ladder is exhausted; we omit
@@ -131,7 +131,7 @@ def derive_xor_key(probe: Probe, derivation: bytes = _DERIVATION_STRING) -> int:
         m_m = (b3 ^ b2) & 0xFF                                    # case 1
         if m_m == 0: m_m = 0x75                                   # case 6
 
-    ``b2`` is the additive byte-sum of the **derivation string** —
+    ``b2`` is the additive byte-sum of the **derivation string**,
     a CONSTANT in the formula (0xB9 for D75's "TH-D75  "). The
     loader's actual on-wire reply is :data:`UNLOCK_REPLY` (two
     raw bytes ``0x16 0x06``), unrelated to ``b2``. The previous
@@ -264,7 +264,7 @@ def perform_cleartext_unlock(
     is responsible for opening the transport at the selected baud.
 
     Returns a HandshakeResult with ``xor_key = 0`` so framed traffic
-    runs in plaintext — this is what makes the cleartext path so much
+    runs in plaintext. This is what makes the cleartext path so much
     simpler than the encrypted one (no D75 4-step cipher needed for
     SETUP_SEGMENT, SEND_CHUNK, etc.).
     """
@@ -314,7 +314,7 @@ def perform_cleartext_unlock(
             f"{UNLOCK_REPLY!r}, got {reply!r} (timeout={timeout}s)"
         )
         raise HandshakeError(msg)
-    # cleartext path: no probe, no XOR key — use a synthetic Probe
+    # cleartext path: no probe, no XOR key. Use a synthetic Probe
     # with zero timestamps so the HandshakeResult shape stays
     # consistent with the encrypted path.
     return HandshakeResult(
@@ -439,7 +439,7 @@ def perform_handshake(
     protocol XOR key (see :func:`derive_xor_key`) and returns.
     Raises :class:`HandshakeError` if no baud answers.
 
-    The default ``per_baud_timeout`` is 2 seconds — long enough to
+    The default ``per_baud_timeout`` is 2 seconds, long enough to
     accommodate the loader sending the two raw bytes separately
     with brief gaps. (Earlier versions used a 1-second timeout and
     occasionally truncated the second byte under host-side scheduling

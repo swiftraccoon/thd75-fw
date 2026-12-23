@@ -4,7 +4,7 @@
 """Image extraction from the TH-D75 IMAGE_DATA section.
 
 The input to ``load()`` is the raw byte content of the IMAGE_DATA section
-as written by ``thd75-extract`` — i.e., the post-decryption,
+as written by ``thd75-extract``, i.e., the post-decryption,
 post-Intel-HEX byte-stitched output of the upstream pipeline (see
 ``thd75_fw.file_cipher`` and ``thd75_fw.intel_hex``).
 
@@ -104,7 +104,7 @@ def load(data: bytes) -> ImageDatabase:
         msg = f"Unexpected table offset: 0x{table_offset:X} (expected 0x{_OFFSET_TABLE_START:X})"
         raise ValueError(msg)
 
-    # Read offset table — the first PNG starts immediately after the table,
+    # Read offset table. The first PNG starts immediately after the table,
     # so its offset tells us the entry count.
     first_png_offset = struct.unpack_from("<I", data, _OFFSET_TABLE_START)[0]
     if first_png_offset <= _OFFSET_TABLE_START or first_png_offset > len(data):
@@ -121,7 +121,7 @@ def load(data: bytes) -> ImageDatabase:
         png_offset = struct.unpack_from("<I", data, offset_pos)[0]
         offsets.append(png_offset)
 
-    # Extract images — each PNG runs from its offset to the next offset
+    # Extract images. Each PNG runs from its offset to the next offset
     images: list[Image] = []
     for i in range(entry_count):
         start = offsets[i]
@@ -138,7 +138,7 @@ def load(data: bytes) -> ImageDatabase:
             raise ValueError(msg)
 
         # Find proper PNG end by walking chunks. This is exact (not heuristic),
-        # so no trailing-padding trim is needed — the chunk walk stops at IEND
+        # so no trailing-padding trim is needed. The chunk walk stops at IEND
         # and any 0xFF padding between this PNG and the next is correctly excluded.
         png_end = _find_png_end(data, start, min(end, len(data)))
 

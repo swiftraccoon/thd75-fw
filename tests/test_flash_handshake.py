@@ -80,7 +80,7 @@ class TestConstants:
 
     def test_unlock_reply_is_two_raw_bytes(self) -> None:
         # The on-wire reply after a successful unlock is exactly two
-        # raw bytes — 0x16 (unlock ACK) then 0x06 (mode-change OK).
+        # raw bytes, 0x16 (unlock ACK) then 0x06 (mode-change OK).
         # NOT the "TH-D75  " string an earlier (broken) version of
         # this code waited for; that string is only used inside
         # derive_xor_key as the sum-derivation constant.
@@ -138,7 +138,7 @@ class TestDeriveXorKey:
     """
 
     def test_sum_of_d75_derivation_is_0xb9(self) -> None:
-        # The magic constant is not arbitrary — it is the byte sum of
+        # The magic constant is not arbitrary. It is the byte sum of
         # the model-name string "TH-D75  " (f.cs case 8).
         assert sum(b"TH-D75  ") & 0xFF == 0xB9
 
@@ -163,7 +163,7 @@ class TestDeriveXorKey:
     def test_derivation_string_is_not_on_wire(self) -> None:
         # The string "TH-D75  " is a derivation constant only; the
         # loader never sends it back. Verify the XOR result does NOT
-        # depend on the on-wire UNLOCK_REPLY bytes — those are
+        # depend on the on-wire UNLOCK_REPLY bytes, which are
         # totally separate.
         p = Probe(prefix=b"\x00\x00", minute=3, second=4)
         from_default = derive_xor_key(p)
@@ -182,7 +182,7 @@ class TestDeriveXorKey:
         # same code can be re-targeted to a future radio model by
         # swapping only the model-name string (everything else in the
         # formula is fixed). This test demonstrates the parameter
-        # actually changes the output as intended — substituting a
+        # actually changes the output as intended, substituting a
         # different model-name string gives a different XOR key for
         # the same probe timestamp.
         p = Probe(prefix=b"\x00\x00", minute=21, second=37)

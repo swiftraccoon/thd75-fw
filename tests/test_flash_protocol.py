@@ -38,7 +38,7 @@ class TestSum8:
 
     def test_known_reference_frame_example(self) -> None:
         # Reference frame for verb 0x31 (QUERY_TARGET) with empty
-        # payload — the wire bytes the D75 host transmits in
+        # payload, the wire bytes the D75 host transmits in
         # cleartext mode are:
         #   ab ab 00 01 00 00 00 31 32
         # checksum input = HH + LL..LL + VV = 00 01 00 00 00 31 = 0x32
@@ -183,13 +183,13 @@ class TestFrame:
 class TestBuildFrame:
     def test_matches_reference_frame_example(self) -> None:
         # The D75 cleartext frame for verb 0x31 with empty payload
-        # encodes exactly as: ab ab 00 01 00 00 00 31 32 — the same
+        # encodes exactly as: ab ab 00 01 00 00 00 31 32, the same
         # bytes the cleartext-mode sum8 test asserts in TestSum8.
         wire = build_frame(Frame(header=0, verb=0x31, payload=b""))
         assert wire == bytes.fromhex("abab00010000003132")
 
     def test_cipher_encrypts_when_key_nonzero(self) -> None:
-        # build_frame applies the D75 cipher (NOT plain XOR — that
+        # build_frame applies the D75 cipher (NOT plain XOR, which
         # was a D74-era assumption). Verify the encrypted bytes
         # match what scramble() would produce on the cleartext frame.
         f = Frame(0, 0x31, b"")
@@ -313,7 +313,7 @@ class TestResponseReader:
     def test_decodes_mixed_unframed_and_framed(self) -> None:
         # Post-unlock, EVERY byte from the radio is cipher-encoded
         # (including unframed ACK/BUSY/NAK markers). Build the test
-        # stream the way a real radio would — each cleartext piece
+        # stream the way a real radio would, with each cleartext piece
         # passed through scramble() with the active key.
         reader = ResponseReader(xor_key=0x4A)
         frame_wire = build_frame(Frame(0, 0x32, b""), xor_key=0x4A)

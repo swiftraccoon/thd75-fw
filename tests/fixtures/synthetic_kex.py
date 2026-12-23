@@ -81,7 +81,7 @@ class SyntheticSegment:
     """One block of the synthetic package.
 
     ``payload`` is the block's full Intel HEX coverage, which equals
-    ``erase_length`` when that is larger than ``data_length`` — the stock
+    ``erase_length`` when that is larger than ``data_length``, the stock
     shape for the segments whose ``$DL`` stops short of the erase boundary.
     Only the first ``data_length`` bytes are ever streamed to the loader.
     """

@@ -9,7 +9,7 @@ resource or an external plaintext ``.KEX`` file opened from disk. A
 ``;`` metadata lines and ``:``-prefixed Intel HEX data records,
 grouped into one block per firmware section. The updater applies its
 file-storage cipher (rolling-key XOR + alternating inversion) only to
-the embedded resource — an external file is read verbatim, so a
+the embedded resource. An external file is read verbatim, so a
 plaintext ``.KEX`` needs no encryption.
 
 This module can emit a patched plaintext ``.KEX`` or re-encode the
@@ -97,12 +97,12 @@ _D75_V103_NONSTANDARD_RECORDS: frozenset[bytes] = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class KexBlock:
-    """One block of a .KEX firmware file — a single flashable section.
+    """One block of a .KEX firmware file, a single flashable section.
 
     ``metadata`` holds the block's ``#``/``$``/``;`` lines as raw bytes.
     They are kept as bytes, not str, so a few non-ASCII comment bytes in
     the real firmware survive a decrypt-and-re-emit round trip intact.
-    ``records`` is the block's packed Intel HEX data — hand it to the
+    ``records`` is the block's packed Intel HEX data. Hand it to the
     ``intel_hex`` module to parse, patch, or re-emit.
     """
 
@@ -144,12 +144,12 @@ def firmware_checksum(image: bytes) -> int:
     The updater verifies each flashed section against the ``$CA`` value
     in its block metadata. The algorithm is a sum of the region's
     16-bit little-endian words, taken modulo 0x10000. An odd trailing
-    byte is treated as the low byte of a final word (high byte zero) —
-    real firmware regions are even-length, so this is only a
+    byte is treated as the low byte of a final word (high byte zero).
+    Real firmware regions are even-length, so this is only a
     well-definedness guarantee.
 
     Args:
-        image: The firmware region bytes — for the FIRMWARE block, the
+        image: The firmware region bytes. For the FIRMWARE block, the
             flat image reconstructed by ``intel_hex.parse``.
 
     Returns:
@@ -664,7 +664,7 @@ def _region_checksum(
 
     """
     if region_start + region_length > len(image):
-        # $CS/$CL declare a region larger than the actual image — Python
+        # $CS/$CL declare a region larger than the actual image. Python
         # slicing would silently truncate to len(image), producing a $CA
         # computed over fewer bytes than the radio's flash-time verifier
         # will sum. Brick risk; refuse loudly.
@@ -803,7 +803,7 @@ def _rewrite_ca(
     The rewritten line preserves the hex-digit width of the original
     value (e.g. ``$CA=0x3313`` stays 4 digits; ``$CA=0x00003313`` would
     stay 8). The whole point of ``patch_resource`` is a same-length
-    splice — drifting the ``$CA=`` line's width would desync the cipher
+    splice. Drifting the ``$CA=`` line's width would desync the cipher
     for every subsequent line.
 
     Raises:
@@ -818,7 +818,7 @@ def _rewrite_ca(
             original_value = line[len(b"$CA=") :].decode("ascii", errors="replace")
             digits = len(original_value.removeprefix("0x"))
             # Default to 4 digits (the V1.03 width) if the original is
-            # blank or malformed — keeps the cipher length invariant in
+            # blank or malformed. This keeps the cipher length invariant in
             # the common case.
             width = digits if digits > 0 else 4
             rewritten.append(b"$CA=0x%0*X" % (width, new_ca))
@@ -995,8 +995,8 @@ def _resource_block_replacements(
     )
 
     # Preserve the original $CA= line's hex-digit width so the
-    # re-encrypted line is the same byte length as the line it replaces
-    # — the splice-back-into-.exe step is a same-length operation.
+    # re-encrypted line is the same byte length as the line it replaces.
+    # The splice-back-into-.exe step is a same-length operation.
     original_ca_line = decoded[location.ca_index][1]
     ca_value = original_ca_line[len(b"$CA=") :].decode("ascii", errors="replace")
     ca_digits = len(ca_value.removeprefix("0x"))

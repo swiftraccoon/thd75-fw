@@ -10,32 +10,36 @@ requires-python = ">=3.10"
 license = "GPL-3.0-only"
 authors = [{ name = "Swift Raccoon", email = "47705353+swiftraccoon@users.noreply.github.com" }]
 readme = "README.md"
-keywords = ["kenwood", "th-d75", "amateur-radio", "ham-radio", "firmware", "reverse-engineering", "cipher"]
-# License classifier intentionally omitted — PEP 639 SPDX expression above
+keywords = [
+  "kenwood",
+  "th-d75",
+  "amateur-radio",
+  "ham-radio",
+  "firmware",
+  "reverse-engineering",
+  "cipher",
+]
+# License classifier intentionally omitted: the PEP 639 SPDX expression above
 # is the canonical form; the classifier is redundant under metadata 2.4+.
 classifiers = [
-    "Development Status :: 3 - Alpha",
-    "Environment :: Console",
-    "Intended Audience :: Developers",
-    "Intended Audience :: Telecommunications Industry",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14",
-    "Programming Language :: Python :: 3.15",
-    "Topic :: Communications :: Ham Radio",
-    "Topic :: Security :: Cryptography",
-    "Topic :: System :: Hardware",
-    "Typing :: Typed",
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Telecommunications Industry",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Communications :: Ham Radio",
+  "Topic :: Security :: Cryptography",
+  "Topic :: System :: Hardware",
+  "Typing :: Typed",
 ]
-dependencies = [
-    "tomli >= 1.1.0; python_version < '3.11'",
-    "pyserial >= 3.5",
-    "rich >= 13",
-]
+dependencies = ["tomli >= 1.1.0; python_version < '3.11'", "pyserial >= 3.5", "rich >= 13"]
 
 [project.urls]
 Homepage = "https://github.com/swiftraccoon/thd75-fw"
@@ -62,7 +66,7 @@ path = "src/thd75_fw/__init__.py"
 packages = ["src/thd75_fw"]
 
 [tool.hatch.build.targets.sdist]
-# Explicit include list — Hatchling's default is "everything except VCS
+# Explicit include list: Hatchling's default is "everything except VCS
 # dirs", which leaks .vscode/, .hypothesis/, .mypy_cache/, dist/,
 # local-only patch outputs (*.exe / *.KEX), internal planning docs,
 # and other cache/editor state into the published sdist. Whitelist
@@ -70,24 +74,24 @@ packages = ["src/thd75_fw"]
 # internal-only doc tree (e.g. AI workflow notes) doesn't leak by
 # accident.
 include = [
-    "/src",
-    "/tests",
-    "/docs/FORMAT.md",
-    "/docs/USAGE.md",
-    "/docs/FLASHING.md",
-    "/docs/PATCH_FORMAT.md",
-    "/docs/LEGAL.md",
-    "/loaders",
-    "/CHANGELOG.md",
-    "/LICENSE",
-    "/README.md",
-    "/pyproject.toml",
+  "/src",
+  "/tests",
+  "/docs/FORMAT.md",
+  "/docs/USAGE.md",
+  "/docs/FLASHING.md",
+  "/docs/PATCH_FORMAT.md",
+  "/docs/LEGAL.md",
+  "/loaders",
+  "/CHANGELOG.md",
+  "/LICENSE",
+  "/README.md",
+  "/pyproject.toml",
 ]
 exclude = [
-    # The stage-0 probe and its tests require a repository checkout.
-    "/tests/test_stage0_input_probe.py",
-    "**/__pycache__",
-    "**/*.py[cod]",
+  # The stage-0 probe and its tests require a repository checkout.
+  "/tests/test_stage0_input_probe.py",
+  "**/__pycache__",
+  "**/*.py[cod]",
 ]
 
 [dependency-groups]
@@ -98,14 +102,22 @@ exclude = [
 # so static analysis takes the else-branch regardless of host Python).
 # unicorn: the automation overlay builder's optional emulator; installed here so
 # type checking resolves its module source (typings/unicorn holds the stubs).
-dev = ["pytest", "pytest-cov", "ruff", "mypy", "pyright", "hypothesis", "tomli", "types-pyserial", "unicorn"]
+dev = [
+  "pytest",
+  "pytest-cov",
+  "ruff",
+  "mypy",
+  "pyright",
+  "hypothesis",
+  "tomli",
+  "types-pyserial",
+  "unicorn",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests", "firmware"]
-markers = [
-    "slow: end-to-end runs over the full-size firmware package; needs --run-slow",
-]
+markers = ["slow: end-to-end runs over the full-size firmware package; needs --run-slow"]
 
 [tool.mypy]
 # Strictest mypy: --strict plus every optional error code, unreachable-code
@@ -118,18 +130,18 @@ disallow_any_explicit = true
 disallow_any_decorated = true
 disallow_any_unimported = true
 enable_error_code = [
-    "deprecated",
-    "exhaustive-match",
-    "explicit-override",
-    "ignore-without-code",
-    "mutable-override",
-    "possibly-undefined",
-    "redundant-expr",
-    "redundant-self",
-    "truthy-bool",
-    "truthy-iterable",
-    "unimported-reveal",
-    "unused-awaitable",
+  "deprecated",
+  "exhaustive-match",
+  "explicit-override",
+  "ignore-without-code",
+  "mutable-override",
+  "possibly-undefined",
+  "redundant-expr",
+  "redundant-self",
+  "truthy-bool",
+  "truthy-iterable",
+  "unimported-reveal",
+  "unused-awaitable",
 ]
 files = ["src", "tests", "scripts", "firmware"]
 mypy_path = "typings:firmware"
@@ -148,7 +160,15 @@ disallow_any_decorated = false
 # reportImplicitStringConcatenation: it bans the implicit concatenation that
 # ruff's ISC003 requires in place of explicit "+", so both cannot hold.
 include = ["src", "tests", "scripts", "firmware"]
-exclude = ["loaders", "firmware/target", "docs", "**/node_modules", "**/__pycache__", "**/.*", ".venv"]
+exclude = [
+  "loaders",
+  "firmware/target",
+  "docs",
+  "**/node_modules",
+  "**/__pycache__",
+  "**/.*",
+  ".venv",
+]
 extraPaths = [".", "tests", "firmware"]
 stubPath = "typings"
 pythonVersion = "3.10"
@@ -163,9 +183,9 @@ reportUninitializedInstanceVariable = "error"
 reportUnnecessaryTypeIgnoreComment = "error"
 reportUnusedCallResult = "error"
 executionEnvironments = [
-    # Tests exercise private helpers directly.
-    { root = "tests", reportPrivateUsage = "none" },
-    { root = "firmware/tests", reportPrivateUsage = "none" },
+  # Tests exercise private helpers directly.
+  { root = "tests", reportPrivateUsage = "none" },
+  { root = "firmware/tests", reportPrivateUsage = "none" },
 ]
 
 [tool.ruff]
@@ -180,11 +200,11 @@ docstring-code-format = true
 # enabled rule or the formatter; each is named with the rule it yields to.
 select = ["ALL"]
 ignore = [
-    "COM812",  # conflicts with ruff format's trailing-comma handling
-    "ISC001",  # conflicts with ruff format's string joining
-    "D203",    # mutually exclusive with D211 (no blank line before class docstring)
-    "D213",    # mutually exclusive with D212 (summary on the first docstring line)
-    "E501",    # ruff format owns line length; the substitution table needs wide lines
+  "COM812", # conflicts with ruff format's trailing-comma handling
+  "ISC001", # conflicts with ruff format's string joining
+  "D203",   # mutually exclusive with D211 (no blank line before class docstring)
+  "D213",   # mutually exclusive with D212 (summary on the first docstring line)
+  "E501",   # ruff format owns line length; the substitution table needs wide lines
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -198,7 +218,7 @@ ignore = [
 "scripts/*.py" = ["INP001", "T201"]
 "loaders/*.py" = ["INP001", "T201"]
 "src/thd75_fw/cli.py" = ["T201"]
-"src/thd75_fw/flash/qualification.py" = ["T201"]  # python -m thd75_fw.flash.qualification
+"src/thd75_fw/flash/qualification.py" = ["T201"] # python -m thd75_fw.flash.qualification
 # Runs under Ghidra's Jython 2.7: no annotations or f-strings, and Ghidra
 # injects currentProgram and the flat API into the script's globals.
 "loaders/ghidra_thd75.py" = ["ANN", "UP", "F821", "FA"]

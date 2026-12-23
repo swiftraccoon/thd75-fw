@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Swift Raccoon
 # SPDX-License-Identifier: GPL-3.0-only
 
-r"""Vendor parity tests — framing layer.
+r"""Vendor parity tests for the framing layer.
 
 Frame magic bytes, length field width/endianness, checksum algorithm,
 ACK/NAK byte values. Each test cites the vendor source location (o.cs
@@ -17,7 +17,7 @@ Frame layout (from o.cs analysis):
 Where:
 - ``length:u32 LE`` = ``payload_len + 1`` (verb counts toward length)
 - Total frame size = 9 + payload_len
-- Checksum = sum8(00, L0, L1, L2, L3, VV, D0..DN-1) — the two AB magic
+- Checksum = sum8(00, L0, L1, L2, L3, VV, D0..DN-1). The two AB magic
   bytes are EXCLUDED from the checksum (vendor o.cs case 12 only adds
   array[num4] (the 0x00) to b2, not the two ABs).
 """
@@ -92,7 +92,7 @@ def test_length_field_is_little_endian_u32() -> None:
     """vendor: o.cs case 14 (lines 113-128) writes 4 bytes.
 
     They are `(num3 & 0xFF)`, `((num3 & 0xFF00) >> 8)`, `((num3 & 0xFF0000) >> 16)`,
-    `((num3 & 0xFF000000u) >> 24)` — least-significant byte first.
+    `((num3 & 0xFF000000u) >> 24)`, least-significant byte first.
     """
     # 100-byte payload: body_length = 101 = 0x65 = LE u32 (0x65, 0x00, 0x00, 0x00).
     payload = bytes(100)
@@ -106,7 +106,7 @@ def test_length_field_is_little_endian_u32() -> None:
 
 
 def test_frame_layout_byte_by_byte_for_empty_payload() -> None:
-    """vendor: o.cs case 12 + case 14 + case 6 — empty-payload frame is 9 bytes.
+    """vendor: o.cs case 12 + case 14 + case 6, empty-payload frame is 9 bytes.
 
     The bytes are AB AB 00 01 00 00 00 VV CK.
     """
@@ -121,7 +121,7 @@ def test_frame_layout_byte_by_byte_for_empty_payload() -> None:
 
 
 def test_frame_layout_byte_by_byte_for_2byte_payload() -> None:
-    """vendor: o.cs case 14 + case 9 — payload bytes follow the verb byte.
+    """vendor: o.cs case 14 + case 9, payload bytes follow the verb byte.
 
     BAUD_AND_ACK with payload [0x12, 0x01] (576000 baud + ack-each-packet).
     """
@@ -165,7 +165,7 @@ def test_checksum_is_sum8_of_header_length_verb_payload() -> None:
 
 
 def test_checksum_excludes_the_two_sync_bytes() -> None:
-    """vendor: o.cs case 12 (lines 172-178) — the 0xAB writes skip the checksum.
+    """vendor: o.cs case 12 (lines 172-178), the 0xAB writes skip the checksum.
 
     The two 0xAB writes use `array[num4] = 171; num4++` WITHOUT incrementing
     `b2`. Only the 0x00 on line 177 gets `b2 += array[num4]`.
@@ -223,7 +223,7 @@ def test_build_then_parse_round_trips_for_various_payloads() -> None:
 
 
 def test_parse_rejects_bad_sync() -> None:
-    """vendor: implicit — radio's RX parser drops bytes until SYNC matches."""
+    """vendor: implicit. Radio's RX parser drops bytes until SYNC matches."""
     bad = b"\x00\x00\x00\x01\x00\x00\x00\x30\x30"
     try:
         _ = parse_frame(bad, xor_key=0)
@@ -249,7 +249,7 @@ def test_parse_rejects_bad_checksum() -> None:
 
 
 def test_parse_rejects_truncated_frame() -> None:
-    """vendor: case 14 — length field defines body size.
+    """vendor: case 14. Length field defines body size.
 
     The receiver must wait for full body before validating checksum.
     """
@@ -278,7 +278,7 @@ def test_build_frame_with_key_0_is_unscrambled() -> None:
 
 
 def test_build_frame_with_nonzero_key_changes_bytes() -> None:
-    """vendor: o.cs case 13 — cipher is applied to the entire constructed frame.
+    """vendor: o.cs case 13, cipher is applied to the entire constructed frame.
 
     It covers header + length + verb + payload + checksum, not just the
     payload. With a non-zero key the sync bytes themselves get scrambled.

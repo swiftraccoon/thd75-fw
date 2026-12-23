@@ -1,12 +1,12 @@
 # Copyright (C) 2026 Swift Raccoon
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Vendor parity tests — cipher layer.
+"""Vendor parity tests for the cipher layer.
 
 S-box, key derivation, scramble/descramble round-trip. Each test cites the
 vendor source location it asserts against and reads the vendor bytes
 directly from the decompiled `.cs` files (no manual transcription of
-constants — the test files in `ref/` are read-only ground truth).
+constants. The test files in `ref/` are read-only ground truth).
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ def test_sbox_form1_initializer_matches_m_h() -> None:
 
 
 def test_q_cs_and_form1_sbox_are_byte_identical() -> None:
-    """vendor: q.cs:11 vs Form1.cs:162-225 — same data, two encodings.
+    """vendor: q.cs:11 vs Form1.cs:162-225, same data, two encodings.
 
     The obfuscator/compiler emits the S-box twice: once as an unmanaged
     static struct (q.cs) and once as a readable byte[] initializer in the

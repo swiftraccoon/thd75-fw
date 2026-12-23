@@ -116,7 +116,7 @@ def render_patch_toml(content: PatchTomlContent) -> str:
                 f'section = "{run.section}"',
                 f"offset = 0x{run.offset:X}",
                 f'expect = "{run.expect.hex(" ").upper()}"',
-                f'value  = "{run.value.hex(" ").upper()}"',
+                f'value = "{run.value.hex(" ").upper()}"',
                 "",
             ]
         )

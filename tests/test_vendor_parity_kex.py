@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Swift Raccoon
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Vendor parity tests — KEX file format.
+"""Vendor parity tests for the KEX file format.
 
 Tag prefix conventions, value parsing forms (plain int, hex, quoted hex numeral),
 and stock V1.03 known values. Cross-verified against vendor `p.cs` (single
@@ -89,7 +89,7 @@ def test_top_level_and_segment_prefixes_differ() -> None:
 
 
 def test_parse_decimal_int_tag() -> None:
-    """vendor: p.cs:185-189 — `Convert.ToUInt32(token, 10)` for decimal tokens.
+    """vendor: p.cs:185-189, `Convert.ToUInt32(token, 10)` for decimal tokens.
 
     That branch runs when the token doesn't start with `0x`. Our parser
     accepts decimal.
@@ -100,7 +100,7 @@ def test_parse_decimal_int_tag() -> None:
 
 
 def test_parse_hex_int_tag() -> None:
-    """vendor: p.cs:189 — `Convert.ToUInt32(token, 16)` when token starts with `0x`.
+    """vendor: p.cs:189, `Convert.ToUInt32(token, 16)` when token starts with `0x`.
 
     Our parser accepts hex.
     """
@@ -173,7 +173,7 @@ def test_stock_v103_tt_is_0x0f00000000000000() -> None:
 
 
 def test_int_tag_returns_default_when_missing() -> None:
-    """vendor: implicit — vendor p.cs returns 0 for absent fields.
+    """vendor: implicit. Vendor p.cs returns 0 for absent fields.
 
     It does so via the default uint initialization.
     """
@@ -183,7 +183,7 @@ def test_int_tag_returns_default_when_missing() -> None:
 
 
 def test_int_tag_returns_present_value() -> None:
-    """vendor: implicit — present-tag-wins semantics."""
+    """vendor: implicit. Present-tag-wins semantics."""
     tags: dict[str, object] = {"SA": 0x60200000}
     assert _int_tag(tags, "SA", default=0) == 0x60200000
 

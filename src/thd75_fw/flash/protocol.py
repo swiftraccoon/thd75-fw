@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Swift Raccoon
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""TH-D75 FLDM wire-protocol primitives — pure, sans-io.
+"""TH-D75 FLDM wire-protocol primitives, pure and sans-io.
 
 Frame layout: ``SYNC SYNC HH LL.. VV PP.. CC``
 (two 0xAB sync bytes, one header byte, four-byte little-endian
@@ -10,7 +10,7 @@ bytes, one-byte additive checksum over everything except the sync
 bytes). This layout was extracted from the official Kenwood TH-D75
 firmware updater's framing function.
 
-**Cipher applied to framed traffic** — a 4-step substitution +
+**Cipher applied to framed traffic** uses a 4-step substitution +
 permutation pass with a 256-byte S-box:
 
     1. idx  = (key + cleartext_byte) mod 256
@@ -70,9 +70,9 @@ _NAK_RESPONSE_SIZE: Final[int] = 2
 #: 256-byte substitution table extracted verbatim from the official
 #: Kenwood TH-D75 firmware updater (the ``m_h`` field on its main
 #: form class, used by both the host's TX scrambler and the inverse
-#: RX descrambler). Verified to be a valid permutation — every value
-#: 0..255 appears exactly once. The S-box is essential to the cipher
-#: — substituting a different S-box, or removing it and falling back
+#: RX descrambler). Verified to be a valid permutation, with every value
+#: 0..255 appearing exactly once. The S-box is essential to the cipher.
+#: Substituting a different S-box, or removing it and falling back
 #: to plain XOR, produces wire bytes the D75 loader silently
 #: discards (the wire bytes are not interpretable as a valid frame
 #: after the radio's inverse descrambler runs on them).
@@ -416,7 +416,7 @@ def descramble(data: bytes, key: int) -> bytes:
 def xor_with_key(data: bytes, key: int) -> bytes:
     """Apply :func:`scramble`; deprecated in favour of it and :func:`descramble`.
 
-    The name is a misnomer — the actual D75 cipher is more than just XOR. Kept
+    The name is a misnomer. The actual D75 cipher is more than just XOR. Kept
     as an identity-at-key-0 shim while call sites migrate.
     """
     return scramble(data, key)
@@ -638,7 +638,7 @@ class ResponseReader:
         # is what ACK 0x06 looks like after scrambling at key 0x59)
         # would be misclassified as a framed-frame start or noise.
         first = descramble(bytes(self._buf[:1]), self._xor_key)[0]
-        # Unframed: ACK (1 byte), BUSY (1 byte), NAK (2 bytes — verb + subcode)
+        # Unframed: ACK (1 byte), BUSY (1 byte), NAK (2 bytes, verb + subcode)
         if first == AckCode.ACK.value:
             return (1, UnframedResponse(AckCode.ACK))
         if first == AckCode.BUSY.value:

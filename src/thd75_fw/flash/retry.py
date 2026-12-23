@@ -5,7 +5,7 @@
 
 Mirrors the official updater's ``c(5000)`` pattern (5s timeout before
 nearly every send). Protocol-level errors (NAK, FrameError, etc.) are
-NOT retried by default — those are surfaced immediately.
+NOT retried by default. Those are surfaced immediately.
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ def with_retry(
     errors are surfaced immediately on the first occurrence.
 
     The ``timeout`` argument is documented for the caller's accounting
-    but doesn't bound execution — caller is responsible for bounding
+    but doesn't bound execution. The caller is responsible for bounding
     ``fn`` via transport read timeouts or similar.
     """
     del timeout  # recorded for the caller's accounting only; see above

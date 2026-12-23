@@ -240,7 +240,7 @@ class TargetInfo:
         """Return whether every field matches the stock D75 V1.03 baseline.
 
         The baseline is the empirically observed stock reply. A False return
-        doesn't necessarily mean the radio is broken — it means the operator
+        doesn't necessarily mean the radio is broken. It means the operator
         should verify the radio matches expectations before flashing.
         """
         return (
@@ -861,8 +861,8 @@ class FlashSession:
     #: bounded grace rather than reporting a torn frame. Only the abort path
     #: reaches this wait: in a healthy streamed data phase nothing is ever
     #: waiting, so the value costs a working flash nothing. Two seconds is far
-    #: beyond any real arrival — a nine-byte frame takes about 9 ms even at
-    #: 9600 baud — and short enough that a loader which emitted one stray byte
+    #: beyond any real arrival (a nine-byte frame takes about 9 ms even at
+    #: 9600 baud) and short enough that a loader which emitted one stray byte
     #: and then went silent still fails promptly.
     STREAMED_ERROR_DRAIN_SECONDS: float = 2.0
 
@@ -964,7 +964,7 @@ class FlashSession:
         # buffer the second one is silently dropped.
         #
         # Invariant: the deque is empty between verbs in normal flow.
-        # FLDM is purely request/response — the radio never sends
+        # FLDM is purely request/response. The radio never sends
         # unsolicited bytes. If the deque is non-empty when a new
         # verb is about to be sent, it means a previous verb's
         # response stream wasn't fully drained (a bug in the verb's
@@ -985,7 +985,7 @@ class FlashSession:
         # ``_start_async_reader`` / ``_stop_async_reader`` /
         # ``_wait_for_ack_from_queue`` have no call sites anywhere in ``src``
         # or ``tests``. The SEND_CHUNK pipeline is synchronous today: write a
-        # chunk, read its ACK, write the next — the same shape OpenWood uses.
+        # chunk, read its ACK, write the next, the same shape OpenWood uses.
         #
         # The intent was to drain ACKs concurrently with writes, matching the
         # vendor's .NET SerialPort.DataReceived behaviour, with the thread
@@ -1001,8 +1001,8 @@ class FlashSession:
         # Before wiring it up, note that ``_stop_async_reader`` joins with a
         # 2 s timeout and then clears ``_reader_thread`` regardless of whether
         # the thread actually exited, so a thread that misses its wakeup would
-        # keep calling ``transport.read`` after the caller believes it stopped
-        # — including after the transport is closed.
+        # keep calling ``transport.read`` after the caller believes it stopped,
+        # including after the transport is closed.
         self._ack_queue: queue.Queue[Frame | UnframedResponse] = queue.Queue()
         self._reader_thread: threading.Thread | None = None
         self._reader_stop: threading.Event = threading.Event()
@@ -1210,7 +1210,7 @@ class FlashSession:
     # but stock V1.03 metadata has no ``#DB`` value, so that exact package
     # branches around SELECT_TARGET. The hardware evidence differs:
     #
-    # SELECT_TARGET: confirmed hardware-tested on D75 V1.03 — the
+    # SELECT_TARGET: confirmed hardware-tested on D75 V1.03. The
     # loader replies `Frame(verb=0x15, payload=0x01)` (framed NAK,
     # "unsupported command") AND the radio's display advances to
     # "Error Data Error!!". This was an exploratory probe, not part of
@@ -1233,7 +1233,7 @@ class FlashSession:
     #
     # The host-side consequence is therefore a rule of practice, not a
     # measured budget: never idle. The vendor's flow has no host-initiated
-    # pause anywhere — its data phase streams packets back to back, and the
+    # pause anywhere. Its data phase streams packets back to back, and the
     # only long silences in a session are the radio's own erase and verify,
     # where the radio is the one working. Do not add sleeps between chunks
     # or between segments on the theory that the loader needs settling time.
@@ -1251,7 +1251,7 @@ class FlashSession:
 
         Args:
             segments: Descriptors built via SegmentDescriptor.for_*
-                or .from_kex_block — one per FLDM segment.
+                or .from_kex_block, one per FLDM segment.
             segment_data: Map of segment index → flat payload bytes
                 streamed via SEND_CHUNK.
             options: Unlock path, write policy and completion code; see
@@ -1419,7 +1419,7 @@ class FlashSession:
                 mask; nothing destructive has been sent at that point.
 
         """
-        # 2. Entry sequence — order matches openwood's hardware-tested
+        # 2. Entry sequence. Order matches openwood's hardware-tested
         # D74 client AND the .NET D75 updater's state machine: after
         # ENTER_PROGRAM ACKs, TIMED_SESSION advances the loader to
         # the "ready for target query" state, then QUERY_TARGET
@@ -1470,11 +1470,11 @@ class FlashSession:
         # NOTE immediately before flash_segments for hardware evidence.
         # ────────────────────────────────────────────────────────────
         #
-        # BAUD_AND_ACK payload (verb 0x33) — 2 bytes:
+        # BAUD_AND_ACK payload (verb 0x33), 2 bytes:
         #   [0] = baud_code   (which baud-mode the loader should expect)
         #   [1] = ack_each_data_packet  (1 = ACK every SEND_CHUNK)
         #
-        # The valid baud_codes — extracted from the decompiled
+        # The valid baud_codes, extracted from the decompiled
         # official Kenwood TH-D75 firmware updater's baud-mode mapping
         # function:
         #
@@ -1488,7 +1488,7 @@ class FlashSession:
         # (576000, ack=True)**", left behind when the selection moved to
         # `negotiated_transfer_mode()`. It contradicted the payload the very
         # next statement sends. Whatever mode is selected, it is selected in
-        # exactly one place — `_FLDM_TRANSFER_MODE_CODE` — and both payload
+        # exactly one place (`_FLDM_TRANSFER_MODE_CODE`), and both payload
         # bytes come from the same table row, so the declared protocol and the
         # protocol the chunk loop runs cannot drift apart.
         #
@@ -1530,7 +1530,7 @@ class FlashSession:
         # The ack=false arm falls straight through to state 10 and assigns
         # nothing there. (A separate assignment does exist on the ack=false
         # path in `private void d()` at f.cs:2754, followed by the baud-down
-        # dance to 19200 at f.cs:2779 — a different method at a different
+        # dance to 19200 at f.cs:2779, a different method at a different
         # point in the sequence, not the same rule.)
         #
         # So not reconfiguring the port is a deliberate DELTA from the vendor,
@@ -1606,14 +1606,14 @@ class FlashSession:
         # loader. The updater writes the same chunk_length value
         # on every chunk in a given segment (the descriptor's
         # chunk-size constant). Sending a SEND_CHUNK payload
-        # without it — for example a bare `offset:u32 + data`
-        # form — produces wire bytes the D75 loader silently
+        # without it (for example a bare `offset:u32 + data`
+        # form) produces wire bytes the D75 loader silently
         # discards.
         #
         # Trim segment data to the descriptor's data_length. KEX
         # parsing returns the full intel-hex coverage (which equals
         # the erase region $EL, rounded up to a sector boundary).
-        # The vendor only streams $DL bytes per segment — the
+        # The vendor only streams $DL bytes per segment. The
         # trailing $EL-$DL bytes are 0xFF erase fill that the radio
         # never receives. Stock V1.03 segments 1 and 4 are 32 KiB
         # bigger in $EL than $DL; sending those extra bytes would
@@ -1662,7 +1662,7 @@ class FlashSession:
         # destination NOR sectors are being erased, then a final
         # ACK when the erase completes. Both forms (bare byte and
         # framed reply) are accepted via the centralised
-        # :meth:`_is_ack` / :meth:`_is_busy` helpers — see
+        # :meth:`_is_ack` / :meth:`_is_busy` helpers. See
         # :meth:`_send_and_expect_ack` for the rationale (D75 V1.03
         # wraps its post-unlock acks/busys in framed replies).
         # The retained successful OpenWood run sends BEGIN for every
@@ -1948,8 +1948,8 @@ class FlashSession:
         complete responses, and puts each one onto
         ``self._ack_queue`` for the main thread to consume. This
         mirrors how the .NET updater's SerialPort.DataReceived
-        event collects ACKs concurrently with the SEND_CHUNK loop —
-        the main thread can keep writing without the radio's TX
+        event collects ACKs concurrently with the SEND_CHUNK loop.
+        The main thread can keep writing without the radio's TX
         FIFO backpressuring its RX (which would in turn block our
         write and trigger WriteTimeout).
 
@@ -1961,7 +1961,7 @@ class FlashSession:
         the way :meth:`_read_one_response` does, not reinstating a fixed size.
         """
         if self._reader is None:
-            msg = "reader thread requires the descrambler — start after handshake"
+            msg = "reader thread requires the descrambler. Start after handshake"
             raise AssertionError(msg)
         # Reset state from any prior segment's reader. ``empty()`` can race a
         # producer, so ``get_nowait`` may still find nothing; either way the
@@ -2242,8 +2242,8 @@ class FlashSession:
         # earlier 5 ms sleep added 5 ms to every SEND_CHUNK round trip, which
         # is reason enough to have removed it.
         #
-        # The quantification that used to follow — "~20% of the per-chunk time,
-        # turning a ~6-minute V1.03 reflash into ~7" — is withdrawn as
+        # The quantification that used to follow ("~20% of the per-chunk time,
+        # turning a ~6-minute V1.03 reflash into ~7") is withdrawn as
         # UNVERIFIED. Both figures trace back to a reflash duration no log in
         # this repo records, and the "~20%" additionally requires a per-chunk
         # round trip that was never measured. The sleep was pure overhead
@@ -2338,7 +2338,7 @@ class FlashSession:
           a real D75 V1.03 loader returns to framed commands).
 
         Centralised so every site that waits on an ACK uses the same
-        acceptance criteria — keeping ``_send_and_expect_ack`` and the
+        acceptance criteria, keeping ``_send_and_expect_ack`` and the
         BEGIN_TRANSFER busy/ack loop in :meth:`_begin_transfer` in lockstep.
         """
         if isinstance(resp, UnframedResponse) and resp.code is AckCode.ACK:
@@ -2353,7 +2353,7 @@ class FlashSession:
     def _is_busy(resp: Frame | UnframedResponse) -> bool:
         """Return whether ``resp`` is a "still working, try again" reply.
 
-        BUSY appears during BEGIN_TRANSFER's erase phase — the loader
+        BUSY appears during BEGIN_TRANSFER's erase phase. The loader
         emits one or more BUSY responses while the NOR sectors are
         being erased, then a final ACK when the erase completes. The
         bare ``0x11`` form is documented; the framed form (verb 0x11,
@@ -2392,9 +2392,9 @@ class FlashSession:
         (real D75 V1.03 hardware) and the bare-byte case (cleartext
         mode or any loader variant that doesn't wrap its ACKs):
 
-        * **Unframed**: ``UnframedResponse(AckCode.ACK)`` — single
+        * **Unframed**: ``UnframedResponse(AckCode.ACK)``, single
           0x06 byte (cleartext mode).
-        * **Framed**: ``Frame(verb=0x06, payload=b"")`` — what the
+        * **Framed**: ``Frame(verb=0x06, payload=b"")``, what the
           actual D75 V1.03 loader sends.
         """
         self._send(verb, payload, step=step)
@@ -2431,7 +2431,7 @@ class FlashSession:
             )
         # A framed NAK (D75-style ``Frame(verb=0x15, payload=<subcode>)``)
         # is a "loader rejected this verb" condition and is recoverable
-        # in the same sense an unframed NAK would be — the operator can
+        # in the same sense an unframed NAK would be. The operator can
         # power-cycle and try again.
         if self._is_nak(resp):
             raise FlashError(

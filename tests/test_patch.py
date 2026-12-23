@@ -41,7 +41,7 @@ class TestByteChange:
         assert change.value == 0x33
 
     def test_frozen(self) -> None:
-        # Use distinct expect/value (a meaningful change) — the dataclass
+        # Use distinct expect/value (a meaningful change). The dataclass
         # rejects no-op changes (expect == value) at construction now.
         change = ByteChange(offset=0, expect=0, value=1)
         # Frozen dataclasses reject attribute assignment at runtime; the field
@@ -74,7 +74,7 @@ class TestByteChange:
 
     def test_no_op_change_rejected(self) -> None:
         # ``expect == value`` is almost certainly a TOML authoring bug
-        # (copy-paste, stale rebase) — would silently do nothing if
+        # (copy-paste, stale rebase), which would silently do nothing if
         # accepted. Reject at construction so the catalog can't ship one.
         with pytest.raises(ValueError, match="no-op change"):
             _ = ByteChange(offset=0x10444, expect=0x33, value=0x33)
@@ -263,7 +263,7 @@ class TestPatchVerificationError:
     """Raised when a patch's `expect` byte does not match the firmware."""
 
     def test_is_value_error_subclass(self) -> None:
-        # Catchable as ValueError too — useful for callers that want a
+        # Catchable as ValueError too, useful for callers that want a
         # broad "the patch couldn't be applied" net.
         assert issubclass(PatchVerificationError, ValueError)
 
@@ -502,7 +502,7 @@ class TestIterCatalog:
 
 
 class TestLoadPatch:
-    """`load_patch` resolves a string to a Patch — path first, then catalog."""
+    """`load_patch` resolves a string to a Patch, path first, then catalog."""
 
     def test_loads_by_catalog_name(self) -> None:
         patch = load_patch("pf-screen-capture")
@@ -627,7 +627,7 @@ class TestPatchWhitespaceFields:
 
 
 class TestParsePatchTomlLevelValidation:
-    """TOML-level rejection paths — the user-visible failure surface.
+    """TOML-level rejection paths, the user-visible failure surface.
 
     These cover hand-written patch files. Tests pin the error messages so a
     refactor cannot quietly soften them.

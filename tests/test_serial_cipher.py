@@ -80,7 +80,7 @@ class TestKeyValidation:
 
     def test_too_large_key_rejected(self) -> None:
         # key=256 is the smallest invalid positive key. key=300 was the
-        # reviewer's example — both must be rejected up front.
+        # reviewer's example, and both must be rejected up front.
         with pytest.raises(ValueError, match=r"key must be 0\.\.255"):
             _ = encrypt(b"hello", key=256)
         with pytest.raises(ValueError, match=r"key must be 0\.\.255"):
@@ -171,6 +171,6 @@ class TestRoundTripProperty:
         assert decrypt(encrypt(data, key=key), key=key) == data
 
     # Note: there's deliberately no "encrypt always changes data"
-    # property here. Substitution ciphers always have fixed points —
+    # property here. Substitution ciphers always have fixed points, so
     # hypothesis can find e.g. encrypt(b"\x07", key=99) == b"\x07".
     # The round-trip invariant above is the meaningful one.

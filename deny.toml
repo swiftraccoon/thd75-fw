@@ -1,0 +1,148 @@
+# Dependency policy for the emulator and firmware workspaces.
+#
+# The target list covers the platforms the project ships to. Without it,
+# cargo-deny filters dependencies by the host platform and can miss
+# platform-specific crates seen in CI.
+[graph]
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+# No GPL license is allowed globally. Project and pinned-package GPL licenses
+# are scoped by the per-package exceptions below.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  "OFL-1.1",
+]
+confidence-threshold = 0.8
+
+# The three emulator workspace crates carry GPL-3.0-only individually.
+[[licenses.exceptions]]
+allow = ["GPL-3.0-only"]
+name = "thd75-emu"
+
+[[licenses.exceptions]]
+allow = ["GPL-3.0-only"]
+name = "thd75-emu-cli"
+
+[[licenses.exceptions]]
+allow = ["GPL-3.0-only"]
+name = "thd75-emu-gui"
+
+# The two ARM firmware workspace crates carry GPL-2.0-or-later individually.
+[[licenses.exceptions]]
+allow = ["GPL-2.0-or-later"]
+name = "dumper"
+
+[[licenses.exceptions]]
+allow = ["GPL-2.0-or-later"]
+name = "dumper-omap"
+
+# The two crates.io Unicorn packages declare GPL-2.0 (version 2 only) at
+# version 2.1.5. The exact version keeps the exception scoped to the verified
+# packages. The license script also checks their source and checksums.
+[[licenses.exceptions]]
+allow = ["GPL-2.0"]
+name = "unicorn-engine"
+version = "=2.1.5"
+
+[[licenses.exceptions]]
+allow = ["GPL-2.0"]
+name = "unicorn-engine-sys"
+version = "=2.1.5"
+
+# epaint_default_fonts bundles Ubuntu fonts under Ubuntu-font-1.0 in
+# addition to its OFL-1.1 font files.
+[[licenses.exceptions]]
+allow = ["Ubuntu-font-1.0"]
+name = "epaint_default_fonts"
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+skip = [
+  # bindgen 0.71.1 (build dependency of unicorn-engine 2.1.5) uses
+  # itertools 0.13.0 while egui 0.37.0 uses itertools 0.15.0. Remove when
+  # bindgen updates to itertools 0.15.
+  { crate = "itertools@0.13" },
+  # bindgen 0.71.1 uses shlex 1.3.0 while cc 1.14.0 uses shlex 2.0.1.
+  # Remove when bindgen updates to shlex 2.
+  { crate = "shlex@1.3" },
+  # core-graphics 0.23.2 and core-graphics-types 0.1.3 (winit 0.30.13) use
+  # bitflags 1.3.2 while bindgen 0.71.1 and the GUI stack use bitflags
+  # 2.13.2. Remove when winit and core-graphics update to bitflags 2.
+  { crate = "bitflags@1" },
+  # winit 0.30.13 and objc2-foundation 0.2.2 use block2 0.5.1 while
+  # egui-winit 0.37.0 and the objc2 0.3.2 stack use block2 0.6.2. Remove
+  # when winit and objc2-foundation update to block2 0.6.
+  { crate = "block2@0.5" },
+  # winit 0.30.13 and the objc2 0.2.2 stack use objc2 0.5.3 while eframe
+  # 0.37.0, glutin 0.32.3, cpal 0.18.2 and the objc2 0.3.2 stack use objc2
+  # 0.6.5. Remove when winit updates its Apple bindings.
+  { crate = "objc2@0.5" },
+  # winit 0.30.13 uses objc2-app-kit 0.2.2 while eframe 0.37.0, glutin
+  # 0.32.3 and the objc2 0.3.2 stack use objc2-app-kit 0.3.2. Remove when
+  # winit updates its Apple bindings.
+  { crate = "objc2-app-kit@0.2" },
+  # winit 0.30.13 and objc2-app-kit 0.2.2 use objc2-foundation 0.2.2 while
+  # cpal 0.18.2, eframe 0.37.0, glutin 0.32.3 and the objc2 0.3.2 stack use
+  # objc2-foundation 0.3.2. Remove when winit updates its Apple bindings.
+  { crate = "objc2-foundation@0.2" },
+  # calloop 0.13.0, smithay-client-toolkit 0.19.2 and winit 0.30.13 use
+  # rustix 0.38.44 while gethostname 1.1.0, polling 3.12.0 and the
+  # Wayland/x11rb stack use rustix 1.1.6. Remove when calloop and winit
+  # update to rustix 1.
+  { crate = "rustix@0.38" },
+  # rustix 0.38.44 uses linux-raw-sys 0.4.15 while rustix 1.1.6 uses
+  # linux-raw-sys 0.12.1. Remove when the Wayland stack updates to rustix 1.
+  { crate = "linux-raw-sys@0.4" },
+  # png 0.18.1 directly uses miniz_oxide 0.8.9 while its flate2 1.1.11
+  # dependency uses miniz_oxide 0.9.1. Remove when png updates its
+  # miniz_oxide pin.
+  { crate = "miniz_oxide@0.8" },
+  # bindgen 0.71.1, thiserror-impl 1.0.69 and other older proc-macro crates
+  # use syn 2.0.119 while newer proc-macro crates use syn 3.0.10. Remove when
+  # the older proc-macro stack updates to syn 3.
+  { crate = "syn@2" },
+  # calloop 0.13.0 and smithay-client-toolkit 0.19.2 use thiserror 1.0.69
+  # while vello_common 0.2.0 uses thiserror 2.0.21. Remove when the Wayland
+  # stack updates to thiserror 2.
+  { crate = "thiserror@1" },
+  # thiserror 1.0.69 uses thiserror-impl 1.0.69 while thiserror 2.0.21 uses
+  # thiserror-impl 2.0.21. Remove when thiserror 1 leaves the graph.
+  { crate = "thiserror-impl@1" },
+  # glutin 0.32.3, glutin_egl_sys 0.7.1 and winit 0.30.13 use windows-sys
+  # 0.52.0. rustix 0.38.44 uses windows-sys 0.59.0. eframe 0.37.0,
+  # egui-winit 0.37.0, errno 0.3.15 and rustix 1.1.6 use windows-sys 0.61.2.
+  # polling 3.12.0 uses windows-sys 0.101.0. Remove when those stacks
+  # converge on one windows-sys line.
+  { crate = "windows-sys@0.52" },
+  { crate = "windows-sys@0.59" },
+  { crate = "windows-sys@0.101" },
+  # windows-sys 0.101.0 uses windows-link 0.101.0 while the older Windows
+  # stack uses windows-link 0.2.1. Remove when the older stack updates to
+  # windows-link 0.101.0 or polling moves off windows-sys 0.101.0.
+  { crate = "windows-link@0.101" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

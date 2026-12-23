@@ -163,6 +163,10 @@ under a `0.x` minor-version-as-breaking-change policy until `1.0.0`.
   and fixed UART registers, consolidates its boot metadata into one
   linker-checked block, and requires Rust 1.99. The ARM workspace pins
   `nightly-2026-11-08`.
+- Wording and formatting edits changed the flasher source fingerprint.
+  [Validate historical traces](docs/FLASHING.md#share-a-qualification-result-without-the-trace)
+  with the sources that recorded them. For traces from an unmodified
+  0.3.2 release, use the `v0.3.2` tag.
 
 ### Fixed
 
@@ -416,7 +420,7 @@ runtime behavior are unchanged.
   updater's on-disk format. Surfaces `intel_hex.parse(...).errors`
   rather than computing `$CA` over a silently-truncated image (the
   previous would-be brick-risk failure mode is now loud). Refuses when
-  `$CS + $CL > len(image)` — Python slicing would otherwise truncate
+  `$CS + $CL > len(image)`, because Python slicing would otherwise truncate
   the checksummed region silently. Preserves the original `$CA=`
   line's hex digit width so the same-length splice into the updater
   `.exe` stays exact. Metadata-parse failures name the offending field
@@ -432,7 +436,7 @@ runtime behavior are unchanged.
   - `iter_records`: walks a packed Intel HEX stream and yields a
     `Record` per record, tracking the extended-linear base address.
     Raises `ValueError` on a truncated record rather than silently
-    stopping — symmetric with `parse()`, which surfaces truncation
+    stopping, symmetric with `parse()`, which surfaces truncation
     via `ParseResult.errors`.
   - `to_text_lines`: re-emits a packed stream as textual
     `:LLAAAATT...CC` lines (the form a plaintext `.KEX` uses).
@@ -445,7 +449,7 @@ runtime behavior are unchanged.
   lookup-table scan so the front-panel PF1/PF2 keys can be assigned
   Screen Capture (stock firmware allows that function only on the
   microphone PF keys).
-- `file_cipher.encrypt_line`: new public function and `__all__` entry —
+- `file_cipher.encrypt_line`: new public function and `__all__` entry,
   the inverse of `decrypt_line`, needed for re-ciphering a patched
   resource line-by-line in `kex.patch_resource`.
 - `docs/USAGE.md`: full per-CLI examples, the patch TOML schema, and
@@ -463,8 +467,8 @@ runtime behavior are unchanged.
   README focused; the README retains a CLI overview table and a
   one-line example.
 - `docs/FORMAT.md` section-catalog prose rewritten to distinguish
-  *flash-relative offsets* (e.g. `0x00200000` — what the table actually
-  contains) from *runtime physical addresses* (`0x60000000 + offset`),
+  *flash-relative offsets* (e.g. `0x00200000`, which is what the table
+  actually contains) from *runtime physical addresses* (`0x60000000 + offset`),
   preventing patch authors from using the wrong address space.
 - Source-distribution build policy tightened. `pyproject.toml`'s new
   `[tool.hatch.build.targets.sdist]` whitelists `src/`, `tests/`,
@@ -482,9 +486,9 @@ runtime behavior are unchanged.
 
 - `resource.load(exe_path)` no longer auto-discovers a sibling
   `THD75_Updater_E.Resources.TH-D75_Firm_E.txt` next to the requested
-  `.exe`. That shortcut — a documented v0.1.0 behavior (the docstring
+  `.exe`. That shortcut, a documented v0.1.0 behavior (the docstring
   read *"Checks for a sibling ILSpy-extracted file first, then falls
-  back to scanning the PE binary"*) — was a firmware-version footgun:
+  back to scanning the PE binary"*), was a firmware-version footgun:
   a stale sibling from a prior extraction would silently override the
   requested updater, and the function's documented `FileNotFoundError`
   contract was violated when the sibling existed but `exe_path` did

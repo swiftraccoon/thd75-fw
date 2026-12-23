@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Swift Raccoon
 # SPDX-License-Identifier: GPL-3.0-only
 
-"""Vendor parity tests — segment descriptor (SETUP_SEGMENT payload).
+"""Vendor parity tests for the segment descriptor (SETUP_SEGMENT payload).
 
 The on-wire SETUP_SEGMENT (verb 0x40) payload is the serialized
 `DataBlockInfo` C# struct, followed by the variable-length `$VA`
@@ -11,7 +11,7 @@ bytes. Layout extracted from vendor `DataBlockInfo.cs:5-41`:
     0       mStartAddress     4      $SA      uint  (LE)
     4       mDataLength       4      $DL      uint  (LE)
     8       mEraseLength      4      $EL      uint  (LE)
-    12      (alignment pad)   4      —        zero  (ulong needs 8-byte align)
+    12      (alignment pad)   4      none     zero  (ulong needs 8-byte align)
     16      mTargetType       8      $TT      ulong (LE)
     24      mEraseTime        4      $ET      uint  (LE)
     28      mCheckSumBefore   2      $CB      ushort(LE)
@@ -53,7 +53,7 @@ def test_segment_descriptor_field_set_is_exact() -> None:
     prose.
 
     Spec quote: "14-field descriptor ($SA $DL $EL $ET $CB $CA $CS $CL $CT
-    $VS $VL $VA + 2 flags)" — the extras beyond that are $TT (target type, an
+    $VS $VL $VA + 2 flags)", the extras beyond that are $TT (target type, an
     8-byte ulong) and the host-only hints $DU (chunk_size), $DC
     (checksum_chunk, official-host scheduling metadata) and $EM
     (erase_budget_seconds).
@@ -252,7 +252,7 @@ def test_alignment_padding_is_four_zero_bytes_at_offset_12() -> None:
 
 
 def test_target_type_mask_at_offset_16_is_u64_le() -> None:
-    """vendor: ulong at DataBlockInfo.cs:17 — 8-byte, little-endian."""
+    """vendor: ulong at DataBlockInfo.cs:17, 8-byte, little-endian."""
     desc = SegmentDescriptor(
         flash_start_addr=0,
         data_length=0,
@@ -278,7 +278,7 @@ def test_target_type_mask_at_offset_16_is_u64_le() -> None:
 def test_stock_d75_v103_segments_all_use_cpu_base_addresses() -> None:
     """vendor: f.cs reads $SA tags from KEX, stores in DataBlockInfo.a as-is.
 
-    The KEX values for stock V1.03 are all 0x60xxxxxx — the CPU-visible
+    The KEX values for stock V1.03 are all 0x60xxxxxx, the CPU-visible
     NOR base + offset.
 
     RE finding: "$SA (descriptor flash_start_addr) is CPU-visible
@@ -308,7 +308,7 @@ def test_stock_d75_v103_segments_all_use_cpu_base_addresses() -> None:
 
 
 def test_descriptor_to_wire_is_deterministic() -> None:
-    """vendor: implicit — Marshal.StructureToPtr produces deterministic bytes.
+    """vendor: implicit. Marshal.StructureToPtr produces deterministic bytes.
 
     The bytes follow from the given struct values. Our to_wire() must be
     deterministic too (idempotent, side-effect-free).
@@ -339,12 +339,12 @@ def test_descriptor_to_wire_is_deterministic() -> None:
 def test_chunk_size_du_is_not_in_wire_format() -> None:
     """vendor: h.cs:g() does `sizeof(DataBlockInfo) - 4`.
 
-    The DataBlockInfo struct contains NO chunk_size field — the chunk_size
+    The DataBlockInfo struct contains NO chunk_size field. The chunk_size
     is per-segment but tracked separately on the host (n.cs writes it
     into every SEND_CHUNK header from `c().mKexFile.f()[k].j()`).
 
     RE finding: "$DU is host-side chunk-size hint, not part of the
-    on-wire descriptor — the radio reads chunk_size from the SEND_CHUNK
+    on-wire descriptor. The radio reads chunk_size from the SEND_CHUNK
     payload header (vendor stamps every chunk with the same value)."
     """
     desc_chunk_a = SegmentDescriptor(

@@ -21,8 +21,8 @@ Two rules shape the design:
   records are appended as tuples and formatted in batches, so no frame pays
   for string formatting or a write syscall.
 
-Nothing here imports the protocol types — the session passes plain ints and
-bytes — so this module is pure stdlib and directly testable.
+Nothing here imports the protocol types (the session passes plain ints and
+bytes), so this module is pure stdlib and directly testable.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 #: Payload bytes retained per wire-trace record.
 #:
 #: A SEND_CHUNK payload is ``offset:u32 + length:u32 + data``, so 16 bytes
-#: shows both header fields plus the first eight data bytes — enough to
+#: shows both header fields plus the first eight data bytes, enough to
 #: confirm sequencing and alignment. The cap is what keeps a 15 MB flash
 #: from writing a 15 MB trace, and it is why the trace holds no meaningful
 #: quantity of firmware content.
@@ -91,8 +91,8 @@ def git_revision(start: Path | None = None) -> str | None:
 
     Reads ``.git`` directly rather than shelling out: no subprocess, no
     ``git`` on PATH required, and nothing to hang a flash run. Returns
-    ``None`` for an installed wheel, a shallow copy, or an unborn branch —
-    the caller renders that as "unavailable" rather than guessing.
+    ``None`` for an installed wheel, a shallow copy, or an unborn branch.
+    The caller renders that as "unavailable" rather than guessing.
     """
     base = Path(__file__).resolve().parent if start is None else Path(start).resolve()
     candidates = (base, *base.parents)

@@ -14,7 +14,7 @@ is loaded by filename and applies appropriate configuration:
     Other sections map to CPU-visible NOR (`0x60000000 + filename offset`).
   - For FIRMWARE: marks the 7 active ARM exception vector slots as code
     (slot 0x14 is reserved on ARMv5+ and decoded as data), names each,
-    labels the literal pool, and triggers cascade auto-analysis —
+    labels the literal pool, and triggers cascade auto-analysis,
     typically yielding 15,000+ functions on V1.03.
 
 USAGE
@@ -26,7 +26,7 @@ If the database is fresh (just opened), ideally launch IDA with
     ida -A -pARM FIRMWARE_0x00200000.bin
 
 Then run this script. If you opened without ``-pARM``, the script will
-attempt to switch processor — but IDA only allows that on a fresh DB,
+attempt to switch processor, but IDA only allows that on a fresh DB,
 so you may need to delete the .i64 and reopen with ``-pARM``.
 
 CONFIGURATION
@@ -216,7 +216,7 @@ def main() -> None:
             "at 0xC0000000. The stock V1.03 file covers the first 2.5 MiB."
         )
     elif section_name in ("DATA_0160", "IMAGE_DATA", "FONT_DATA", "DATA_00E0"):
-        _msg(f"{section_name} is a data blob, not code — no analysis applied.")
+        _msg(f"{section_name} is a data blob, not code (no analysis applied).")
         _msg("use the appropriate thd75-fw extractor for structured access:")
         _msg("  - DATA_0160 (voice prompts):  thd75-extract-voice")
         _msg("  - IMAGE_DATA (PNG images):    thd75-extract-images")

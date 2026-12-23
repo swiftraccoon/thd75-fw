@@ -4,7 +4,7 @@
 """Voice prompt extraction from the TH-D75 DATA_0160 section.
 
 The input to ``load()`` is the raw byte content of the DATA_0160 section
-as written by ``thd75-extract`` — i.e., the post-decryption,
+as written by ``thd75-extract``, i.e., the post-decryption,
 post-Intel-HEX byte-stitched output of the upstream pipeline (see
 ``thd75_fw.file_cipher`` and ``thd75_fw.intel_hex``).
 
@@ -46,7 +46,7 @@ __all__: list[str] = [
 
 SAMPLE_RATE: int = 8000
 
-# V1.03 DATA_0160 layout constants — private because they're tied to
+# V1.03 DATA_0160 layout constants, private because they're tied to
 # this specific firmware version. External callers go through ``load()``
 # rather than reaching for these directly.
 _INDEX_TABLE_OFFSET: int = 0x40
@@ -73,7 +73,7 @@ def classify_language(index: int) -> Language:
     """Classify a prompt index by language for V1.03's layout.
 
     Returns ``"en"`` for indices 0-326, ``"ja"`` for 327-682, ``"zh"``
-    for 683 or higher. No upper bound is enforced — indices past 748
+    for 683 or higher. No upper bound is enforced, so indices past 748
     (V1.03's last valid prompt) still classify as ``"zh"`` rather than
     raising; the loader catches out-of-range indices upstream.
     """
@@ -182,7 +182,7 @@ def load(data: bytes) -> PromptDatabase:
         )
         raise ValueError(msg)
 
-    # Parse index table — entries are cumulative end-offsets relative to _AUDIO_BASE
+    # Parse index table. Entries are cumulative end-offsets relative to _AUDIO_BASE
     offsets: list[int] = []
     for i in range(entry_count):
         offset_pos = _INDEX_TABLE_OFFSET + i * _INDEX_ENTRY_SIZE
@@ -194,13 +194,13 @@ def load(data: bytes) -> PromptDatabase:
     for i in range(entry_count):
         start = 0 if i == 0 else offsets[i - 1]
         end = offsets[i]
-        # Cumulative offsets must monotonically nondecrease — a
+        # Cumulative offsets must monotonically nondecrease. A
         # decreasing offset would silently produce a negative-size
         # prompt with empty data and negative duration. Refuse loudly.
         if end < start:
             msg = (
                 f"Prompt {i} has cumulative end 0x{end:X} earlier than "
-                f"previous prompt's end 0x{start:X} — index table is "
+                f"previous prompt's end 0x{start:X}. Index table is "
                 f"non-monotonic and the database is corrupt"
             )
             raise ValueError(msg)

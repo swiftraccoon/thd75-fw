@@ -146,7 +146,7 @@ class TestErrorSurfacing:
         assert any("trailing" in e for e in result.errors)
 
     def test_immutable_result(self) -> None:
-        """ParseResult is frozen — consumers can't mutate it accidentally."""
+        """ParseResult is frozen, so consumers can't mutate it accidentally."""
         result = parse(_record(0, 0, RecordType.EOF))
         # Ensure data is bytes (not bytearray) and errors is a tuple.
         assert isinstance(result.data, bytes)
@@ -171,16 +171,16 @@ class TestErrorSurfacing:
 
     def test_stream_without_eof_logged(self) -> None:
         # A stream that ends after a valid data record but with no EOF
-        # marker is a truncation signal — the radio's loader expects
+        # marker is a truncation signal. The radio's loader expects
         # EOF; the absence of one cannot be ruled out as corruption.
         data = _record(2, 0x0000, RecordType.DATA, b"\xaa\xbb")
-        # No trailing bytes, no EOF — just the data record.
+        # No trailing bytes, no EOF, just the data record.
         result = parse(data)
         assert any("EOF" in e for e in result.errors)
 
     def test_eof_only_stream_does_not_complain_about_missing_eof(self) -> None:
         # An EOF record by itself is a legitimate (if degenerate)
-        # stream — the missing-EOF guard should not fire.
+        # stream, so the missing-EOF guard should not fire.
         result = parse(_record(0, 0, RecordType.EOF))
         assert all("EOF" not in e for e in result.errors)
 
@@ -275,7 +275,7 @@ class TestIterRecords:
 class TestToTextLines:
     """``to_text_lines`` re-emits a packed stream as textual ``:LLAAAATT...CC`` lines.
 
-    These are the lines a plaintext .KEX file uses — one record per line,
+    These are the lines a plaintext .KEX file uses, one record per line,
     uppercase hex.
     """
 

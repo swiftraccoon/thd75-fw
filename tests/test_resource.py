@@ -37,7 +37,7 @@ class TestLoad:
 
     It scans for the embedded firmware resource. A previous version preferred a
     sibling ILSpy-extracted text file when one existed next to the requested
-    ``.exe`` — that was removed in v0.2.0 because it was a silent
+    ``.exe``. That was removed in v0.2.0 because it was a silent
     firmware-version footgun (a stale sibling from a prior session would
     override the requested updater). Pre-extracted resources are now passed
     explicitly via ``--resource``.
@@ -104,7 +104,7 @@ class TestLoad:
         affect ``load(exe_path)``. Callers who want to use a
         pre-extracted resource should pass it explicitly through the
         CLI's ``--resource`` flag (which routes around ``resource.load``
-        entirely — see cli.py's ``_run_extract`` / ``_run_patch``).
+        entirely, as shown by cli.py's ``_run_extract`` / ``_run_patch``).
         """
         monkeypatch.setattr(resource, "_MIN_RESOURCE_SIZE", 100)
 
@@ -131,7 +131,7 @@ class TestLoad:
 class TestExtract:
     """``extract`` pulls the resource text straight from .exe bytes.
 
-    It takes no Path and has no sibling-file fast path — the form the repacker
+    It takes no Path and has no sibling-file fast path, the form the repacker
     needs.
     """
 

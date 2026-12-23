@@ -8,7 +8,7 @@ for binaries produced by `thd75-extract`. They eliminate the manual
 processor / segment / vector setup that's otherwise required for raw
 ARM .bin files with no header.
 
-## IDA Pro — `ida_thd75.py`
+## IDA Pro (`ida_thd75.py`)
 
 ### Recommended workflow
 
@@ -45,7 +45,7 @@ existing IDB is x86-64, the script will print recovery steps:
 2. Delete the `.i64` file next to the `.bin`.
 3. Reopen with `ida -A -pARM <file.bin>`.
 
-## Ghidra — `ghidra_thd75.py`
+## Ghidra (`ghidra_thd75.py`)
 
 ### Recommended workflow
 

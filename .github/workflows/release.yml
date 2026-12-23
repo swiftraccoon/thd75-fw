@@ -27,9 +27,17 @@ jobs:
             exit 1
           fi
           echo "tag v$TAG matches package version $PKG"
+          echo "PKG_VERSION=$PKG" >> "$GITHUB_ENV"
       - run: pip install build twine
       - run: python -m build
       - run: python -m twine check dist/*
+      - name: Verify pure Python distributions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libarchive-tools
+          rustup toolchain install 1.99.1 --profile minimal --no-self-update
+          rustup run 1.99.1 rustc --edition 2024 scripts/check_dist.rs -o "$RUNNER_TEMP/check_dist"
+          "$RUNNER_TEMP/check_dist" dist "$PKG_VERSION"
       - uses: actions/upload-artifact@v7
         with:
           name: dist

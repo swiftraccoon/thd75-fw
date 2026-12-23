@@ -14,6 +14,7 @@ from tests.fixtures.image_data_helpers import build_image_data
 from tests.fixtures.png_helpers import PngHeader, build_png
 from thd75_fw import images
 from thd75_fw.patch import parse_patch
+from thd75_fw.theme import ByteRun, PatchTomlContent, render_patch_toml
 from thd75_fw.theme.build import (
     LABEL_OFFSET,
     TEXT_PALETTE_BLACK_OFFSET,
@@ -193,3 +194,29 @@ class TestBuildTheme:
             ThemeOptions(overrides={1: Role.WHITE}),
         )
         assert build.report.twins_from_overrides == (1,)
+
+
+class TestPatchToml:
+    def test_render_patch_toml_uses_canonical_taplo_spacing(self) -> None:
+        content = PatchTomlContent(
+            name="synthetic",
+            description="Synthetic theme",
+            target_firmware="V1.03",
+            change_count=2,
+            section_hashes=(),
+            runs=(ByteRun("FIRMWARE", 0x10, b"\x00\xff", b"\x01\xfe"),),
+        )
+        assert render_patch_toml(content) == (
+            'name = "synthetic"\n'
+            'description = """\n'
+            "Synthetic theme\n"
+            '"""\n'
+            'target_firmware = "V1.03"\n'
+            "change_count = 2\n"
+            "\n"
+            "[[changes]]\n"
+            'section = "FIRMWARE"\n'
+            "offset = 0x10\n"
+            'expect = "00 FF"\n'
+            'value = "01 FE"\n'
+        )

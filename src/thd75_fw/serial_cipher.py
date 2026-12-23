@@ -89,7 +89,7 @@ class SubstitutionTable:
         return cls(forward=table, reverse=tuple(rev))
 
 
-# Module-level singleton — built once, reused for all operations.
+# Module-level singleton, built once and reused for all operations.
 _TABLE: SubstitutionTable = SubstitutionTable.from_bytes(_SUBST_TABLE)
 
 
@@ -116,7 +116,7 @@ def _validate_key(key: int) -> None:
     # bool is a subclass of int in Python and the type checker accepts
     # bool where int is annotated. Compare exact type so ``key=True``
     # doesn't silently mean ``key=1``. ``type() is`` (not isinstance)
-    # is exact and never matches subclasses — exactly what we need.
+    # is exact and never matches subclasses, exactly what we need.
     if type(key) is not int:
         msg = f"key must be an integer, got {type(key).__name__}"
         raise TypeError(msg)

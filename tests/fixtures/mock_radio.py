@@ -3,7 +3,7 @@
 
 """In-memory FLDM-like loader for integration tests.
 
-Implements the SerialIO contract via duck typing — FlashSession can't
+Implements the SerialIO contract via duck typing. FlashSession can't
 tell it apart from a real serial port. Knows the FLDM unlock + framed
 protocol well enough to drive a full happy-path session and can be
 configured with faults to exercise every error path.
@@ -110,7 +110,7 @@ class MockRadio:
     r"""In-memory loader simulator. Implements SerialIO via duck typing.
 
     Fidelity note: ACK/BUSY/NAK responses default to the **bare-byte
-    form** (``b"\\x06"``, ``b"\\x11"``, ``b"\\x15 <sub>"``) — the
+    form** (``b"\\x06"``, ``b"\\x11"``, ``b"\\x15 <sub>"``), the
     cleartext-mode shape openwood documents for D74. Real D75 V1.03
     hardware emits these wrapped in framed replies (``Frame(verb=
     0x06, payload=b"")`` etc.). Both forms are handled by
@@ -131,7 +131,7 @@ class MockRadio:
     fault: MockRadioFault = MockRadioFault.NONE
     erase_busy_iterations: int = 1  # how many 0x11 BUSY before 0x06
     #: When ``True``, ACKs are sent as ``Frame(verb=0x06, payload=
-    #: b"")`` and BUSYs as ``Frame(verb=0x11, payload=b"")`` — the
+    #: b"")`` and BUSYs as ``Frame(verb=0x11, payload=b"")``, the
     #: form a real D75 V1.03 radio actually emits on the wire.
     #: Default ``False`` preserves the bare-byte responses existing
     #: tests are written against; new tests covering D75-specific
@@ -161,7 +161,7 @@ class MockRadio:
     _rx_buf: bytearray = field(default_factory=bytearray)
     _tx_buf: bytearray = field(default_factory=bytearray)
     _unlocked: bool = False
-    # XOR key for framed traffic — derived from the probe at unlock time,
+    # XOR key for framed traffic, derived from the probe at unlock time,
     # exactly as a real loader does, so both sides agree without a shared
     # constant.
     _xor_key: int = 0
@@ -305,7 +305,7 @@ class MockRadio:
             return
         del self._rx_buf[:11]
         # Derive the framed-traffic XOR key from the probe, exactly as a
-        # real loader does — bytes 9 and 10 are minute and second.
+        # real loader does. Bytes 9 and 10 are minute and second.
         self._xor_key = derive_xor_key(
             Probe(
                 prefix=probe_bytes[:2],
@@ -325,7 +325,7 @@ class MockRadio:
         When ``self.framed_acks`` is ``True`` and ``cleartext`` is a
         single ACK (``0x06``) or BUSY (``0x11``) byte, the response
         is wrapped in a framed reply (``Frame(verb=cleartext[0],
-        payload=b"")``) — the actual on-wire ACK/BUSY form observed on
+        payload=b"")``), the actual on-wire ACK/BUSY form observed on
         real D75 V1.03. This mock retains bare two-byte NAKs for D74-style
         compatibility tests; the local D75 SELECT_TARGET probe instead
         returned a framed NAK (verb 0x15, payload 0x01).

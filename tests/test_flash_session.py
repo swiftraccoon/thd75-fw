@@ -391,7 +391,7 @@ class TestTargetInfoD75Validation:
 
     It returns True for the empirically-observed healthy stock-D75 V1.03
     baseline and False for anything else. Non-matching values don't
-    necessarily mean broken — the operator is alerted to verify manually.
+    necessarily mean broken. The operator is alerted to verify manually.
     """
 
     def _stock_d75_v103_payload(self) -> bytes:
@@ -409,7 +409,7 @@ class TestTargetInfoD75Validation:
         assert info.d75_mismatch_reasons() == []
 
     def test_wrong_variant_mask_does_not_match(self) -> None:
-        # Variant mask 0x01 instead of 0x02 — could be a D74 or
+        # Variant mask 0x01 instead of 0x02, which could be a D74 or
         # a different D75 sub-variant.
         payload = bytearray(self._stock_d75_v103_payload())
         payload[0] = 0x01
@@ -908,7 +908,7 @@ class TestD75SendChunkFormat:
         radio.target_info_payload = (
             b"\x02" + b"\x00" * 7 + b"\x02" + b"\x00" * 7 + b"\x00"
         )
-        # Drive ONLY the chunk parts — full flash includes COMPLETE
+        # Drive ONLY the chunk parts. Full flash includes COMPLETE,
         # which the MockRadio doesn't fully simulate. We don't care
         # about completion here; we care that MockRadio's assert in
         # _handle_frame passes (declared_length matches data length).
@@ -925,7 +925,7 @@ class TestD75SendChunkFormat:
         KEX-parsed segments often carry more bytes than $DL (the
         intel-hex coverage equals the erase region $EL, which rounds
         up to a 32 KiB sector boundary). The vendor only streams $DL
-        bytes per segment — the trailing $EL-$DL bytes are 0xFF
+        bytes per segment. The trailing $EL-$DL bytes are 0xFF
         erase fill the radio never receives. Sending those extra
         bytes would over-shoot the loader's per-segment data
         counter. Verified against stock V1.03: segments 1 and 4 are
@@ -959,7 +959,7 @@ class TestD75SendChunkFormat:
         # stream.
         with contextlib.suppress(Exception):
             _ = session.flash_segments([seg], {0: full_data})
-        # Only the first 256 bytes should have been transferred —
+        # Only the first 256 bytes should have been transferred,
         # NOT the trailing 0xFF erase-pad.
         assert radio.transferred == bytes(range(256)), (
             f"flasher streamed {len(radio.transferred)} bytes; "
@@ -1047,7 +1047,7 @@ class TestD75BaudAndAckPayload:
         )
         assert baud_payloads[0] == bytes([0x12, 0x01]), (
             f"BAUD_AND_ACK payload changed from proven 0x12 0x01 to "
-            f"{baud_payloads[0].hex(' ')} — that's a hardware-affecting "
+            f"{baud_payloads[0].hex(' ')}. That's a hardware-affecting "
             f"change. Update the NOTE block in session.py and re-validate "
             f"against the radio."
         )
@@ -1076,7 +1076,7 @@ class TestD75CompleteUpdatePayload:
         )
         assert payloads[0] == bytes([0xB0, 0x1D, 0x00, 0x00]), (
             f"COMPLETE_UPDATE payload changed from 4-byte LE u32 to "
-            f"{payloads[0].hex(' ')} ({len(payloads[0])} bytes) — the "
+            f"{payloads[0].hex(' ')} ({len(payloads[0])} bytes), the "
             f"hardware-tested OpenWood-compatible format is exactly "
             f"4 LE bytes of the #FC value. Any other size is a "
             f"regression."
@@ -1707,7 +1707,7 @@ class TestEntrySequenceOmissions:
         _ = session.flash_segments(segments, segment_data)
         sent = set(radio.verb_log)
         assert int(Verb.SELECT_TARGET) not in sent, (
-            "SELECT_TARGET must not be sent — triggers 'Error Data Error!!' "
+            "SELECT_TARGET must not be sent. It triggers 'Error Data Error!!' "
             "on D75 V1.03. See NOTE in session.py."
         )
 
@@ -1715,7 +1715,7 @@ class TestEntrySequenceOmissions:
         """Send TIMED_SESSION between ENTER_PROGRAM and QUERY_TARGET.
 
         TIMED_SESSION must be sent between ENTER_PROGRAM and
-        QUERY_TARGET — matches both openwood's hardware-tested D74
+        QUERY_TARGET. This matches both openwood's hardware-tested D74
         client (``updater.py::update``) AND the .NET D75 updater's
         state machine (``f.cs::a(m)`` state c.e → case 33 →
         ``i()`` which sends ``o.a(160, null)``). The previous
@@ -1736,7 +1736,7 @@ class TestEntrySequenceOmissions:
         _ = session.flash_segments(segments, segment_data)
         sent = set(radio.verb_log)
         assert int(Verb.TIMED_SESSION) in sent, (
-            "TIMED_SESSION must be sent — see NOTE in session.py for "
+            "TIMED_SESSION must be sent. See NOTE in session.py for "
             "the openwood/vendor-validated entry sequence."
         )
 
@@ -1802,7 +1802,7 @@ def test_flash_outcome_is_frozen() -> None:
 
 def _minimal_kex() -> tuple[list[SegmentDescriptor], dict[int, bytes]]:
     # Data length must be a multiple of FlashSession.DEFAULT_CHUNK_SIZE
-    # (256) because D75 SEND_CHUNK requires equal-sized chunks — the
+    # (256) because D75 SEND_CHUNK requires equal-sized chunks. The
     # vendor .NET updater enforces the same. Use exactly one chunk's
     # worth of data so the SEND_CHUNK loop runs once.
     data_len = FlashSession.DEFAULT_CHUNK_SIZE  # 256
@@ -1836,7 +1836,7 @@ def test_session_happy_path_full_verb_sequence() -> None:
     # AND the .NET D75 updater's state machine. SELECT_TARGET (0xA3)
     # is permanently omitted because it triggers "Error Data Error!!"
     # on D75 V1.03 hardware. TIMED_SESSION (0xA0) goes between
-    # ENTER_PROGRAM and QUERY_TARGET — this is the order that
+    # ENTER_PROGRAM and QUERY_TARGET. This is the order that
     # produces a successful ~4-minute V1.03 reflash on real D75
     # hardware (proved via openwood's fldm.py on May 25, 2026).
     assert radio.verb_log == [
@@ -2307,7 +2307,7 @@ class TestStreamedDataPhase:
 
         Nothing in a streamed data phase reads, so a rejected chunk's NAK
         used to sit in the receive queue until END_TRANSFER's read consumed
-        it — reporting the failure against END_TRANSFER, after the rest of
+        it, reporting the failure against END_TRANSFER, after the rest of
         the segment had already been written into a loader that had stopped
         accepting it.
         """
@@ -2414,8 +2414,8 @@ class TestStreamedDataPhase:
     ) -> None:
         """The same rejection in the mode that reads every reply.
 
-        This path never needed the waiting-byte check, and it still does not
-        — the NAK arrives where an ACK was expected. Pinned alongside the
+        This path never needed the waiting-byte check, and it still does not.
+        The NAK arrives where an ACK was expected. Pinned alongside the
         streamed case so both modes are known to fail at the same place.
         """
         _use_acknowledged_mode(monkeypatch)

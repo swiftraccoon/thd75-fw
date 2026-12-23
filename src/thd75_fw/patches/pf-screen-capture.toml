@@ -1,4 +1,4 @@
-name        = "pf-screen-capture"
+name = "pf-screen-capture"
 description = """
 Enable externally assigned Screen Capture on front PF1 and PF2.
 The key menus still end at M.IN. Applying this patch leaves the current
@@ -78,9 +78,9 @@ target_firmware = "TH-D75 V1.03"
 [[changes]]
 offset = 0x10444
 expect = 0x1B
-value  = 0x33
+value = 0x33
 
 [[changes]]
 offset = 0x104B8
 expect = 0x1B
-value  = 0x33
+value = 0x33

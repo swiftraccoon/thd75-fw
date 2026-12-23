@@ -349,10 +349,10 @@ def _die(msg: str, code: int = 2) -> NoReturn:
     """Print a clean error message to stderr and exit non-zero.
 
     Exit-code convention used throughout the CLI:
-        2 — file/IO problem (missing input, output path is a file, etc.).
+        2, file/IO problem (missing input, output path is a file, etc.).
             This is also argparse's exit code for argument errors.
-        1 — data/format problem (parse error, malformed firmware, etc.).
-        0 — success.
+        1, data/format problem (parse error, malformed firmware, etc.).
+        0, success.
     """
     print(f"error: {msg}", file=sys.stderr)
     sys.exit(code)
@@ -804,7 +804,7 @@ def _sort_sections_by_definition_order(
     FINAL_ZZZ (0x00200040) before FIRMWARE/IMAGE_DATA, which is confusing
     in the output listing because those two sections are tiny patches into
     the FIRMWARE region. The SECTIONS tuple defines a presentation order
-    (FIRMWARE first, patches last) — preserve that. Unknown addresses
+    (FIRMWARE first, patches last). Preserve that. Unknown addresses
     sort to the end.
     """
     section_order = [section.flash_address for section in SECTIONS]
@@ -821,7 +821,7 @@ def _extract_flash_address(
     """Extract a section's flash-relative address from block metadata.
 
     Each block in the encrypted resource is preceded by a ``$SA=`` line
-    holding the section's *physical* address — that includes the OMAP-L138's
+    holding the section's *physical* address, which includes the OMAP-L138's
     NOR flash base (``0x60000000``). Subtracting the base gives the
     flash-relative offset used everywhere else (filenames, ``SectionInfo.
     flash_address``, the README's section table). See ``docs/FORMAT.md``
@@ -1200,7 +1200,7 @@ def main_patch() -> None:
         _die(f"output path is a directory, expected a file: {args.output}")
 
     # Validate the file that will actually be read, before any
-    # ``[N/4]`` progress prints — ``--resource`` shadows the ``.exe``
+    # ``[N/4]`` progress prints. ``--resource`` shadows the ``.exe``
     # input, so check the resource path when present.
     required_input: Path = args.resource if args.resource is not None else args.input
     if not required_input.is_file():
@@ -1650,7 +1650,7 @@ def _build_flash_parser() -> argparse.ArgumentParser:
         "--probe-only",
         action="store_true",
         help=(
-            "Handshake only — sends the 11-byte unlock probe and "
+            "Handshake only. Sends the 11-byte unlock probe and "
             "waits for the 2-byte unlock reply. No framed commands, "
             "no known NOR-write verb. Radio state advances to 'unlocked' "
             "(flashing PROGRAM on D75); power-cycle to reset."
@@ -1660,7 +1660,7 @@ def _build_flash_parser() -> argparse.ArgumentParser:
         "--probe-target",
         action="store_true",
         help=(
-            "Deep probe — handshake + ENTER_PROGRAM + TIMED_SESSION + "
+            "Deep probe runs handshake + ENTER_PROGRAM + TIMED_SESSION + "
             "QUERY_TARGET; "
             "reports the 17-byte target identification payload. "
             "Validates the framed-protocol round-trip (XOR encoding, "
@@ -2628,9 +2628,9 @@ def _run_flash_probe_target(port: str, baud_ladder_text: str | None) -> None:
         _log(f"  raw payload (17 B):  {target.raw_payload.hex(' ')}")
         # Sanity-check against the known-good D75 V1.03 baseline.
         if target.matches_d75_v103():
-            _log("  match:               OK — stock D75 V1.03 values")
+            _log("  match:               OK, stock D75 V1.03 values")
         else:
-            _log("  match:               MISMATCH — radio is NOT a stock D75 V1.03:")
+            _log("  match:               MISMATCH, radio is NOT a stock D75 V1.03:")
             for reason in target.d75_mismatch_reasons():
                 _log(f"    - {reason}")
             _log(
@@ -2940,7 +2940,7 @@ def _build_raw_flash_plan(request: _FlashRequest) -> _FlashPlan:
     end_addr = flash_addr + len(image)
     _log(
         f"  Region: 0x{flash_addr:08X}..0x{end_addr:08X} "
-        f"({len(image):,} transmitted bytes) — main-firmware slot "
+        f"({len(image):,} transmitted bytes), main-firmware slot "
         "(protected low-NOR candidate untouched)",
     )
     _log(
@@ -2952,7 +2952,7 @@ def _build_raw_flash_plan(request: _FlashRequest) -> _FlashPlan:
     # The CLI accepts ``--flash-addr`` as a NOR-relative offset
     # (the way users think of it: "0x00200000 = main-firmware
     # slot"), but the descriptor on the wire needs the
-    # CPU-visible address — the OMAP-L138 maps NOR through its
+    # CPU-visible address. The OMAP-L138 maps NOR through its
     # EMIFA chip-select at base ``FLASH_BASE = 0x60000000``, so
     # every $SA field in the stock V1.03 KEX is of the form
     # ``0x602xxxxx`` etc. The radio accepted ``0x00200000`` in
@@ -3031,7 +3031,7 @@ def _build_kex_flash_plan(request: _FlashRequest) -> _FlashPlan:
     )
     _log(
         "  Audited KEX artifact: "
-        + (audited_kex_label or "NO — dry-run inspection only")
+        + (audited_kex_label or "NO (dry-run inspection only)")
     )
     segments = [
         flash.segments.SegmentDescriptor.from_kex_block(b) for b in kex_image.blocks
@@ -3466,7 +3466,7 @@ def _drive_flash_session(
                 ),
             )
         _log(
-            f"\nFlash complete in {outcome.elapsed_seconds:.1f}s — "
+            f"\nFlash complete in {outcome.elapsed_seconds:.1f}s, "
             f"{outcome.bytes_written:,} bytes across "
             f"{outcome.segments_written} segments.",
         )
