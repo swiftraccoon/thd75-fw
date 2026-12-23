@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
+#![doc = include_str!("../README.md")]
+
 //! Offline TH-D75 V1.03 ARM926 execution with optional persistent storage.
 //! One radio lives entirely on the thread that constructed it.
 //!
@@ -17,7 +19,7 @@
 //!
 //! # fn main() -> anyhow::Result<()> {
 //! let mut radio = Radio::open(Path::new("stock"), None, None,
-//!     DspMode::Reply, Some(Path::new("my-radio")))?;
+//!     DspMode::Firmware, Some(Path::new("my-radio")))?;
 //! radio.select_menu("101")?;
 //! radio.press(Key::Enter)?;
 //! if radio.screen()?.state == View::Editor {
@@ -39,7 +41,7 @@
 //! use thd75_emu::{DspMode, Radio};
 //!
 //! # fn main() -> anyhow::Result<()> {
-//! let mut radio = Radio::open(Path::new("stock"), None, None, DspMode::Reply, None)?;
+//! let mut radio = Radio::open(Path::new("stock"), None, None, DspMode::Firmware, None)?;
 //! radio.tune(145_500)?;
 //! radio.store_memory(12)?;
 //! radio.rename_memory(12, "Local")?;
@@ -89,6 +91,7 @@ mod display;
 pub mod dsp;
 mod encoder;
 mod images;
+mod input;
 mod irq;
 mod machine;
 mod mic;
@@ -116,21 +119,33 @@ pub use display::{HEIGHT, Key, MenuEntry, Screen, View, WIDTH};
 pub use images::{CatalogPatch, Images, Logo, Project};
 use machine::Cpu;
 pub use panel::{MemoryChannel, PanelKey};
+pub use peer::DspStartupStatus;
 pub use reception::{AprsMessage, AprsReport, DstarReport, Station, Tone};
 pub use rtc::TICKS_PER_SECOND;
 pub use serial::Telemetry;
 use std::{fmt, path::Path};
 
-/// How the simulated DSP responds during a session. The ARM runs in both
-/// modes. The [DSP reset probe](Radio::dsp_report) runs separately from
-/// both the peer and the timeout path.
+/// Choose how the ARM exchanges messages with the DSP during a session.
+/// The [DSP reset probe](Radio::dsp_report) always runs separately.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DspMode {
     /// Let the application's own DSP startup timer expire.
-    #[default]
     Timeout,
     /// Supply a startup handshake, samples, runtime DSP acknowledgments and serial completions.
     Reply,
+    /// Run the loaded V1.03 DSP on the same shared memory as the ARM.
+    /// Unsupported execution stops the session without substituting replies.
+    #[default]
+    Firmware,
+}
+
+/// The simulated PTT key state passed to [`Radio::set_ptt`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PttState {
+    /// Release the key, returning `GP0[7]` to its idle high level.
+    Up,
+    /// Press the key, driving `GP0[7]` low.
+    Down,
 }
 
 /// A simulated microphone key, in zero-based firmware slot order.
@@ -197,6 +212,12 @@ impl fmt::Debug for Radio {
 }
 
 impl Radio {
+    /// The DSP backend selected at startup, also used on reload.
+    #[must_use]
+    pub const fn dsp_mode(&self) -> DspMode {
+        self.dsp
+    }
+
     /// Load the stock base and optional local edits, then start a new or
     /// persistent session. Both desktop frontends use this entry point.
     ///
@@ -241,13 +262,14 @@ impl Radio {
     }
 
     /// Generate factory settings with the guest and boot to the home display.
-    /// Uses [`DspMode::Timeout`].
+    /// Runs the loaded DSP alongside the ARM. Use [`Self::with_dsp`] to
+    /// select modeled replies or the startup timeout explicitly.
     ///
     /// # Errors
     ///
     /// Propagates initialization failures from [`Self::with_dsp`].
     pub fn start(images: Images) -> Result<Self> {
-        Self::with_dsp(images, DspMode::Timeout)
+        Self::with_dsp(images, DspMode::default())
     }
 
     /// Generate factory settings, then start a guest with the selected DSP mode.

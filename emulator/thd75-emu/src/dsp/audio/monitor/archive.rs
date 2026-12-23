@@ -144,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn archive_tracks_sync_and_missing_fragments() -> Result<()> {
+    fn archive_tracks_sync_and_missing_fragments() -> Result<(), Box<dyn std::error::Error>> {
         let mut data = fixture();
         let archive = Archive::read(&data)?;
         assert_eq!(archive.frames, 9);
@@ -160,7 +160,8 @@ mod tests {
     }
 
     #[test]
-    fn count_concealment_without_combining_fragments_across_wraps() -> Result<()> {
+    fn count_concealment_without_combining_fragments_across_wraps()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut bytes = fixture();
         for (step, row) in (13..=20).zip(
             bytes
@@ -195,7 +196,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn archive_text_reaches_history_only_after_validating_paired_pcm() -> Result<()> {
+    fn archive_text_reaches_history_only_after_validating_paired_pcm()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut radio = super::super::tests::stock()?;
         radio.tap(crate::PanelKey::Mode)?;
         radio.set_signal(144_000_000, 128)?;

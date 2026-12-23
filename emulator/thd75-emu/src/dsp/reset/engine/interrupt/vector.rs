@@ -1,16 +1,18 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! INT8 entry and return at a quiescent task boundary. No pipeline
-//! interruption, nesting, DMA transfers or timing are modeled.
+//! INT8 and INT9 entry and return at a quiescent task boundary. No pipeline
+//! interruption, nesting or hardware timing is modeled.
 
-use super::{Cpu, LOCK, RETURN, SWI_LOCK, SWI_READY, word};
+use super::{Cpu, LOCK, SWI_LOCK, SWI_READY, WAKING, tasks, word};
 use crate::dsp::reset::engine::Registers;
 use anyhow::{Result, ensure};
 
-const LINE: u32 = 1 << 8;
+// EDMA interrupt pending register byte address.
 pub(in crate::dsp::reset::engine) const IPR: u32 = 0x01c0_2268;
+// EDMA interrupt clear register byte address.
 pub(in crate::dsp::reset::engine) const ICR: u32 = 0x01c0_2270;
+// EDMA link register byte address.
 pub(in crate::dsp::reset::engine) const LINK: u32 = 0x01c0_4014;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,6 +21,7 @@ pub(in crate::dsp::reset::engine) enum Completion {
     Read(u32, u16),
     Cleared(u16),
     Consumed,
+    Command,
 }
 
 impl Cpu {
@@ -80,7 +83,6 @@ impl Cpu {
                 self.next.itsr = saved & !1;
                 self.next.csr = (self.regs.csr & !2) | ((saved & 1) << 1);
             }
-            0x06fc_03a2 => self.next.ilc = self.regs.read(true, src)?,
             0x0084_03a2 => self.next.csr = self.regs.read(true, src)?,
             0x04b4_03e2 => self.next.write(true, dst, self.regs.ilc)?,
             0x0b6c_03e2 => {
@@ -98,38 +100,69 @@ impl Cpu {
         Ok(())
     }
 
-    pub(super) fn enter_completion(&mut self, bits: u32, link: u16) -> Result<u32> {
+    // Both vectors can wake the idle task. Only INT8 uses the EDMA
+    // pending/acknowledge registers. INT9 is the ARM command signal.
+    fn wake(&mut self, event: Completion) -> Result<u32> {
         self.check_loop_entry()?;
+        self.check_idle()?;
+        let (line, route, shift, index, handler) = if event == Completion::Command {
+            (9, 67, 8, 5, 0x1182_78e0)
+        } else {
+            (8, 8, 0, 4, 0x1182_7860)
+        };
+        let mask = 2 | (1 << line);
         ensure!(
-            self.pc == RETURN
-                && self.regs.ier & 0x102 == 0x102
+            self.regs.ier & mask == mask
                 && self.regs.csr & 1 != 0
                 && self.regs.istp == 0x1183_e800
-                && self.progress.routes.get(4) == Some(&8)
-                && self.progress.mux.get(1).is_some_and(|mux| mux & 0x7f == 8)
+                && self.progress.routes.get(index) == Some(&route)
+                && self
+                    .progress
+                    .mux
+                    .get(1)
+                    .is_some_and(|mux| mux >> shift & 0x7f == u32::from(route))
                 && self.completion.is_none(),
-            "DSP INT8 disabled, busy or rerouted"
+            "DSP INT{line} disabled, busy or rerouted"
         );
-        self.completion = Some(Completion::Pending(bits, link));
+        self.completion = Some(event);
+        // SPRUFE8B §5.5. Once IDLE is waiting, IRP points at the
+        // following execute packet. No elapsed peripheral time is inferred.
+        self.issue()?;
+        self.check_loop_entry()?;
+        ensure!(self.pc == WAKING, "DSP did not wake from IDLE");
         self.regs.irp = self.pc;
         self.regs.itsr = self.regs.tsr;
         self.regs.csr = (self.regs.csr & !3) | 2;
         self.regs.tsr = (self.regs.tsr & !0x4ca) | 0x200;
-        let vector = self.regs.istp + 8 * 32;
+        let vector = self.regs.istp + line * 32;
         self.pc = vector;
         self.until(0x1182_7d60)?;
         ensure!(
-            self.regs.read(false, 4)? == 8,
+            self.regs.read(false, 4)? == line,
             "incorrect DSP vector number"
         );
-        self.until(0x1182_7860)?;
+        self.until(handler)?;
         ensure!(
-            self.regs.ier & LINE == 0
+            self.regs.ier & (1 << line) == 0
                 && self.memory.load(LOCK, 2)? == 1
                 && self.memory.load(SWI_LOCK, 2)? == 1
-                && word(&self.memory, 0x1183_a108)? == RETURN,
+                && word(&self.memory, 0x1183_a108)? == WAKING,
             "incorrect DSP interrupt frame or mask"
         );
+        Ok(vector)
+    }
+
+    pub(super) fn enter_command(&mut self) -> Result<()> {
+        let _vector = self.wake(Completion::Command)?;
+        ensure!(
+            self.regs.read(true, 3)? == 0x1182_39c8,
+            "incorrect DSP command link"
+        );
+        Ok(())
+    }
+
+    pub(super) fn enter_completion(&mut self, bits: u32, link: u16) -> Result<u32> {
+        let vector = self.wake(Completion::Pending(bits, link))?;
         self.until(0x1182_7884)?;
         self.issue()?; // BNOP and the predicated callback load
         self.issue()?; // predicated ICR store
@@ -149,21 +182,70 @@ impl Cpu {
         Ok(vector)
     }
 
+    // Complete the callback that issued IDLE and run the second
+    // idle function. Only a fresh pass through the sleep gate can
+    // accept the next block, even after the publication interrupt.
+    pub(super) fn resume_idle(&mut self) -> Result<()> {
+        ensure!(
+            self.pc == WAKING && self.completion.is_none(),
+            "DSP is not resuming idle"
+        );
+        let sp = self.regs.read(true, 15)?;
+        self.until(0x1182_5ffc)?;
+        self.until(0x1182_5ff4)?;
+        ensure!(
+            self.regs.read(false, 3)? == 0x1182_5ec0 && self.regs.read(false, 10)? == 1,
+            "wrong second DSP idle callback"
+        );
+        self.until(0x1182_5ec0)?;
+        self.until(0x1182_8ce4)?;
+        self.idle_callback()?;
+        ensure!(
+            self.regs.read(true, 15)? == sp
+                && self.regs.csr & 1 == 1
+                && word(&self.memory, tasks::READY)? == 1
+                && word(&self.memory, LOCK + 16)? == word(&self.memory, tasks::HEADS)?,
+            "DSP did not restore idle task"
+        );
+        Ok(())
+    }
+
     pub(super) fn finish_interrupt(&mut self, prior: &Registers) -> Result<()> {
         self.until(0x1182_7d80)?;
+        if word(&self.memory, LOCK + 8)? != 0 {
+            let changes = self.memory.changes.len();
+            let prior = self.ring_state()?;
+            self.finish_pending_task()?;
+            self.track_enqueue(changes, prior)?;
+        }
+        ensure!(
+            word(&self.memory, LOCK + 8)? == 0,
+            "pending DSP task switch"
+        );
+        self.return_via_irp(prior)
+    }
+
+    // A pending switch can run the receiver between the unlock call and
+    // this return. Both paths must restore the same interrupted frame.
+    pub(super) fn return_via_irp(&mut self, prior: &Registers) -> Result<()> {
         self.until(0x1181_bcb8)?;
+        ensure!(
+            self.regs.irp == WAKING,
+            "wrong DSP interrupt return address"
+        );
         self.issue()?; // B IRP and the parallel loads
         self.issue()?;
         self.issue()?;
         self.retire()?;
         self.check_loop_entry()?;
         ensure!(
-            self.pc == RETURN
+            self.pc == WAKING
                 && self.regs.a == prior.a
                 && self.regs.b == prior.b
                 && self.regs.csr & !2 == prior.csr & !2
                 && self.regs.tsr == prior.tsr
                 && self.regs.ilc == prior.ilc
+                && self.regs.fadcr == prior.fadcr
                 && self.regs.ier == prior.ier
                 && self.memory.load(LOCK, 2)? == 0
                 && self.memory.load(SWI_LOCK, 2)? == 0

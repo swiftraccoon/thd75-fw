@@ -254,11 +254,20 @@ impl Radio {
 }
 
 #[cfg(test)]
+mod gmsk;
+#[cfg(test)]
+mod header;
+#[cfg(test)]
+mod slow;
+#[cfg(test)]
+pub(crate) mod waveform;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn decoded_header_layout_and_replay_round_trip() -> Result<()> {
+    fn decoded_header_layout_and_replay_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(check_sequence(b"123456789"), [0x6e, 0x90]);
         let action = "dstar:B:N0CALL:D75:Time: 10 AM";
         let report = action.parse::<DstarReport>()?;

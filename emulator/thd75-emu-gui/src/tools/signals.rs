@@ -7,7 +7,10 @@
 use super::{frequency, parse_mhz};
 use anyhow::Result;
 use eframe::egui::{self, Button, DragValue, Ui};
-use thd75_emu::{AprsMessage, AprsReport, DstarReport, Radio, Station, Telemetry, Tone};
+use thd75_emu::{
+    AprsMessage, AprsReport, DspMode, DspStartupStatus, DstarReport, Radio, Station, Telemetry,
+    Tone,
+};
 
 mod reports;
 
@@ -28,6 +31,7 @@ pub(crate) enum Action {
 }
 
 pub(crate) struct Reply {
+    startup: Option<DspStartupStatus>,
     telemetry: Telemetry,
     frequencies: [u32; 2],
     events: Vec<String>,
@@ -87,6 +91,7 @@ impl Action {
             Self::Status(byte) => radio.dsp_status_value(byte)?,
         }
         Ok(Reply {
+            startup: radio.dsp_startup_status(),
             telemetry: radio.telemetry(),
             frequencies: radio.receiver_frequencies()?,
             events: timeline(radio),
@@ -192,7 +197,7 @@ impl Manager {
                 .clicked()
                 .then_some(Action::Read);
         };
-        if self.composer.open {
+        if self.composer.open && data.simulated() {
             return self.reports(ui, home);
         }
         let mut next = None;
@@ -211,6 +216,15 @@ impl Manager {
             }
             let _label = ui.weak("Allow 10 ticks after a signal changes.");
         });
+        let station = self.station_controls(ui);
+        let gps = self.gps(ui, home);
+        let adc = self.adc(ui, home);
+        next.or(station).or(gps).or(adc)
+    }
+
+    fn station_controls(&mut self, ui: &mut Ui) -> Option<Action> {
+        let data = self.latest.as_ref()?;
+        let mut next = None;
         let _row = ui.horizontal(|ui| {
             let _label = ui.label("MHz");
             let _field =
@@ -237,7 +251,7 @@ impl Manager {
                 &self.name,
                 &self.frequency,
                 self.strength,
-                self.tone,
+                if data.simulated() { self.tone } else { 0 },
                 self.index,
             );
             let queue = ui.add_enabled(station.is_ok(), Button::new("Queue"));
@@ -265,6 +279,11 @@ impl Manager {
                     .desired_width(140.0)
                     .hint_text("Optional name"),
             );
+            if !data.simulated() {
+                let _hint =
+                    ui.weak("Choose DSP reply in Setup for tones or simulated DSP reports.");
+                return;
+            }
             for (i, label) in [(0, "Off"), (1, "CTCSS"), (2, "DCS")] {
                 if ui.selectable_value(&mut self.tone, i, label).clicked() {
                     self.index = if i == 1 { 8 } else { 0 };
@@ -277,14 +296,7 @@ impl Manager {
             let _hint = ui.weak("Use the DSP index below.");
         });
         data.timeline(ui);
-        let controls = self.peripherals(ui, home);
-        next.or(controls)
-    }
-
-    fn peripherals(&mut self, ui: &mut Ui, home: bool) -> Option<Action> {
-        let next = self.gps(ui, home);
-        let adc = self.adc(ui, home);
-        next.or(adc)
+        next
     }
 
     fn gps(&mut self, ui: &mut Ui, home: bool) -> Option<Action> {
@@ -339,6 +351,9 @@ impl Manager {
             "Guest GPS   {fix}     UART1 RX   {} bytes",
             data.telemetry.uart_received[1]
         ));
+        if !data.simulated() {
+            return next;
+        }
         let _row = ui.horizontal(|ui| {
             let _text = ui.strong("APRS");
             let _input = ui.add(
@@ -392,6 +407,7 @@ impl Manager {
                 next = Some(Action::Battery(self.battery));
             }
             let _label = ui.weak("Raw samples, 0–255");
+            data.startup_label(ui);
         });
         let _row = ui.horizontal(|ui| {
             let _text = ui.strong("DSP");
@@ -408,11 +424,13 @@ impl Manager {
                 "0x90   {}",
                 data.telemetry
                     .dsp_last_status
-                    .map_or_else(|| "—".to_owned(), |v| v.to_string())
+                    .map_or_else(|| "-".to_owned(), |v| v.to_string())
             ));
-            let _value = ui.add(DragValue::new(&mut self.status));
-            if ui.add_enabled(home, Button::new("Send status")).clicked() {
-                next = Some(Action::Status(self.status));
+            if data.simulated() {
+                let _value = ui.add(DragValue::new(&mut self.status));
+                if ui.add_enabled(home, Button::new("Send status")).clicked() {
+                    next = Some(Action::Status(self.status));
+                }
             }
         });
         next
@@ -462,6 +480,28 @@ fn timeline(radio: &Radio) -> Vec<String> {
 }
 
 impl Reply {
+    fn simulated(&self) -> bool {
+        self.startup.is_some_and(|s| s.mode == DspMode::Reply)
+    }
+
+    fn startup_label(&self, ui: &mut Ui) {
+        let Some(status) = self.startup else {
+            return;
+        };
+        let flag = if self.simulated() {
+            "simulated"
+        } else if status.ambe_ready_bit() {
+            "bit 7 set"
+        } else {
+            "bit 7 clear"
+        };
+        let _label = ui
+            .label(format!("AMBE {:#04x} · {flag}", status.ambe_status))
+            .on_hover_text(format!(
+                "{status}\nThe startup flag alone cannot confirm D-STAR voice decoding."
+            ));
+    }
+
     fn timeline(&self, ui: &mut Ui) {
         if self.events.is_empty() {
             let _label =
@@ -496,11 +536,31 @@ fn tone(radio: &Radio, (mode, code): (u8, u8)) -> String {
 }
 
 #[cfg(test)]
+const SIMULATED: DspStartupStatus = DspStartupStatus {
+    mode: DspMode::Reply,
+    packet_status: 0,
+    ambe_status: 0x80,
+    prompt_status: 0,
+    event_result: 0,
+};
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    fn check(
+        condition: bool,
+        message: impl Into<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into().into())
+        }
+    }
+
     #[test]
-    fn scripts_preserve_station_and_waypoint_details() -> Result<()> {
+    fn scripts_preserve_station_and_waypoint_details() -> Result<(), Box<dyn std::error::Error>> {
         let station = Station {
             name: "Blue Ridge".into(),
             hz: 144_000_000,
@@ -524,14 +584,17 @@ mod tests {
     }
 
     #[test]
-    fn lab_fits_tools_and_does_not_repeat_read_requests() {
+    fn lab_fits_tools_and_does_not_repeat_read_requests() -> Result<(), Box<dyn std::error::Error>>
+    {
         let context = egui::Context::default();
         let mut manager = Manager::default();
+        let mut size = egui::Vec2::ZERO;
         let output = context.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(704.0);
             ui.spacing_mut().item_spacing = egui::vec2(9.0, 9.0);
             assert_eq!(manager.draw(ui, true), Some(Action::Read));
             manager.accept(Reply {
+                startup: Some(SIMULATED),
                 telemetry: Telemetry {
                     ticks: u32::MAX,
                     dsp_last_status: Some(255),
@@ -552,14 +615,15 @@ mod tests {
                 tones: ["CTCSS #45 123.4 Hz".into(), "DCS #100 777".into()],
             });
             assert_eq!(manager.draw(ui, true), None);
-            let size = ui.min_rect().size();
-            assert!(
-                size.x <= 705.0 && size.y <= 385.0,
-                "Lab controls overflow the Tools area {size:?}"
-            );
+            size = ui.min_rect().size();
             manager.reset();
             assert_eq!(manager.draw(ui, true), Some(Action::Read));
         });
         output.drop_without_applying_deltas();
+        check(
+            size.x <= 705.0 && size.y <= 385.0,
+            format!("Lab controls overflow the Tools area {size:?}"),
+        )?;
+        Ok(())
     }
 }

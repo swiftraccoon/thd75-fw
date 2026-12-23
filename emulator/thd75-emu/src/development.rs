@@ -59,8 +59,10 @@ fn copy_state(state: &State) -> Result<State> {
         devices: state.devices.clone(),
         display: state.display.clone(),
         output: state.output.clone(),
+        dsp: state.dsp.clone(),
         resets: state.resets.clone(),
         delays: state.delays,
+        remaining_bytes: 0,
         generation: Rc::clone(&state.generation),
         fault: None,
     })
@@ -149,7 +151,9 @@ impl Radio {
             // Nor owns the MMIO window at 0x60000000. A bulk read here
             // would execute bus callbacks. All other writable pages have
             // backing RAM, including the register file and high vectors.
-            if region.perms & Prot::WRITE.0 == 0 || region.begin == 0x6000_0000 {
+            if i64::from(region.perms) & i64::from(Prot::WRITE.0) == 0
+                || region.begin == 0x6000_0000
+            {
                 continue;
             }
             let length = usize::try_from(region.end - region.begin + 1)?;
@@ -321,7 +325,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn rewind_restores_execution_and_media() -> Result<()> {
+    fn rewind_restores_execution_and_media() -> Result<(), Box<dyn std::error::Error>> {
         let (stock, boot) = source()?;
         let mut guest = Radio::open(&stock, boot.as_deref(), None, DspMode::Reply, None)?;
         guest.set_clock_running(true);
@@ -372,14 +376,17 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn live_label_and_validated_restart() -> Result<()> {
+    fn live_label_and_validated_restart() -> Result<(), Box<dyn std::error::Error>> {
         let (stock, boot) = source()?;
         let mut guest = Radio::open(&stock, boot.as_deref(), None, DspMode::Reply, None)?;
         guest.tune(145_500)?;
         guest.store_memory(12)?;
         let saved = guest.snapshot()?;
         let dir = env::temp_dir().join(format!("thd75-edit-{}", std::process::id()));
+        #[cfg(unix)]
         let mut builder = fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;

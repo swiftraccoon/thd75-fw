@@ -275,7 +275,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn select_subset_and_reject_mixed_modes() -> Result<()> {
+    fn select_subset_and_reject_mixed_modes() -> Result<(), Box<dyn std::error::Error>> {
         let mut s = BackupSelection::default();
         take(&mut s, "005-006,999,links,message,5")?;
         assert!(s.links && s.message);

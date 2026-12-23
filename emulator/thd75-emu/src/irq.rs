@@ -121,8 +121,12 @@ pub(crate) fn service(cpu: &mut Cpu<'_>) -> Result<()> {
     // V1.03 initializes the internal controller with 197 consecutive
     // UART2 transfers before the next tick. Bound the entire exchange.
     for _ in 0..256 {
-        if crate::peer::pending(cpu)? {
-            crate::peer::acknowledge(cpu)?;
+        if crate::serial::service_dsp(cpu) && crate::peer::pending(cpu)? {
+            if cpu.get_data().dsp.is_some() {
+                crate::peer::live::command(cpu)?;
+            } else {
+                crate::peer::acknowledge(cpu)?;
+            }
         } else if !crate::serial::acknowledge(cpu)? {
             return Ok(());
         }
@@ -200,14 +204,25 @@ pub(crate) fn deliver_one(cpu: &mut Cpu<'_>, source: u32) -> Result<()> {
 
 pub(crate) fn advance(cpu: &mut Cpu<'_>, count: u32) -> Result<()> {
     for _ in 0..count {
-        crate::reception::tick(cpu)?;
-        system_tick(cpu)?;
+        if cpu.get_data().dsp.is_some() && crate::serial::active(cpu) {
+            crate::peer::live::advance(cpu, true)?;
+        } else {
+            crate::reception::tick(cpu)?;
+            timer(cpu)?;
+        }
     }
     Ok(())
 }
 
 // The microphone path supplies its own sample compares.
 pub(crate) fn system_tick(cpu: &mut Cpu<'_>) -> Result<()> {
+    if cpu.get_data().dsp.is_some() && crate::serial::active(cpu) {
+        return crate::peer::live::advance(cpu, false);
+    }
+    timer(cpu)
+}
+
+pub(crate) fn timer(cpu: &mut Cpu<'_>) -> Result<()> {
     let ticks = &mut cpu.get_data_mut().devices.ticks;
     *ticks = ticks.checked_add(1).context("timer overflow")?;
     crate::reception::scheduled(cpu);

@@ -7,7 +7,7 @@
 use std::{path::Path, process::ExitCode};
 
 use anyhow::{Context, Result};
-use thd75_emu::{Radio, Screen};
+use thd75_emu::{Radio, Screen, dsp::Probe};
 
 use super::{Action, Candidate, Options, Session, dsp, gallery};
 
@@ -22,7 +22,7 @@ fn location(screen: &Screen) -> String {
 
 fn inspect(
     index: usize,
-    probe: bool,
+    probe: Option<&dsp::Probe>,
     stock: &Radio,
     patched: &Radio,
     report: &mut Option<gallery::Report<'_>>,
@@ -30,21 +30,27 @@ fn inspect(
     let (a, b) = (stock.screen()?, patched.screen()?);
     let delta = stock.compare(&a, patched, &b)?;
     let mut changes = delta.changes;
-    let reports = if probe {
-        // One probe per side. Keep the full traces on stderr even if
-        // the LCDs agree and the only change is in a DSP descriptor.
-        let left = stock
-            .dsp_report()
-            .with_context(|| format!("stock failed at step {index} (dsp-info)"))?;
-        eprintln!("Stock\n{left}");
-        let right = patched
-            .dsp_report()
-            .with_context(|| format!("patched failed at step {index} (dsp-info)"))?;
-        eprintln!("Edited\n{right}");
+    let reports = if let Some(probe) = probe {
+        // Compare each complete trace once, even when only the audio
+        // differs and the terminal shows a shortened list of phases.
+        let (name, label) = match probe {
+            dsp::Probe::Fixed(Probe::Startup) => ("dsp-info", "DSP startup report"),
+            dsp::Probe::Fixed(Probe::Handshake) => ("dsp-handshake", "DSP handshake"),
+            dsp::Probe::Fixed(Probe::Stream) => ("dsp-stream", "DSP stream"),
+            dsp::Probe::Fixed(Probe::Receive) => ("dsp-receive", "DSP receive"),
+            dsp::Probe::Fixed(Probe::Continuous) => ("dsp-continuous", "DSP continuous"),
+            dsp::Probe::Run(_) => ("dsp-run", "DSP run"),
+        };
+        let left = probe
+            .trace(stock, "Stock\n")
+            .with_context(|| format!("stock failed at step {index} ({name})"))?;
+        let right = probe
+            .trace(patched, "Edited\n")
+            .with_context(|| format!("patched failed at step {index} ({name})"))?;
         if left == right {
             None
         } else {
-            changes.push("DSP startup report".into());
+            changes.push(label.into());
             Some((left, right))
         }
     } else {
@@ -106,11 +112,12 @@ pub(super) fn run(source: &Path, edits: &Candidate, options: &Options) -> Result
         .transpose()?;
     let mut stock_session = Session::new(source, options);
     let mut edited_session = Session::new(source, options);
-    let mut count = usize::from(inspect(0, false, &stock, &patched, &mut report)?);
+    let mut count = usize::from(inspect(0, None, &stock, &patched, &mut report)?);
     for (index, action) in options.actions.iter().enumerate() {
         let step = index + 1;
-        let probe = matches!(action, Action::Dsp(dsp::Action::Info));
-        if !probe {
+        let probe = if let Action::Dsp(dsp::Action::Probe(probe)) = action {
+            Some(probe)
+        } else {
             for (name, radio, session) in [
                 ("stock", &mut stock, &mut stock_session),
                 ("patched", &mut patched, &mut edited_session),
@@ -120,7 +127,8 @@ pub(super) fn run(source: &Path, edits: &Candidate, options: &Options) -> Result
                     .apply(radio, session)
                     .with_context(|| format!("{name} failed at step {step} ({action:?})"))?;
             }
-        }
+            None
+        };
         count += usize::from(inspect(step, probe, &stock, &patched, &mut report)?);
     }
     if let Some(report) = report {
@@ -132,11 +140,9 @@ pub(super) fn run(source: &Path, edits: &Candidate, options: &Options) -> Result
     println!("{count} of {} frames differ", options.actions.len() + 1);
     if options.stats {
         eprintln!(
-            "stock {:?}  RTC {}\npatched {:?}  RTC {}",
-            stock.telemetry(),
-            stock.rtc_time()?,
-            patched.telemetry(),
-            patched.rtc_time()?
+            "stock {}\npatched {}",
+            super::statistics(&stock)?,
+            super::statistics(&patched)?
         );
     }
     Ok(if count == 0 {

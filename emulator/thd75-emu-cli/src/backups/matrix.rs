@@ -132,19 +132,35 @@ pub(super) fn check(
 mod tests {
     use super::*;
 
+    fn check(condition: bool, message: &str) -> Result<(), Box<dyn std::error::Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into())
+        }
+    }
+
     #[test]
-    fn require_one_exact_export_and_no_changes_or_disagreements() {
+    fn require_one_exact_export_and_no_changes_or_disagreements()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut counts = Counts {
             invalid: vec![8],
             mcp: vec![2],
             ..Counts::default()
         };
         let changed = ExitCode::from(2);
-        assert_eq!(counts.outcome(&[]), changed);
+        check(
+            counts.outcome(&[]) == changed,
+            "invalid or MCP counts must fail",
+        )?;
         counts.exact.push(0);
-        assert_eq!(counts.outcome(&[]), ExitCode::SUCCESS);
-        assert_eq!(counts.outcome(&[2]), changed);
+        check(
+            counts.outcome(&[]) == ExitCode::SUCCESS,
+            "exact export must pass",
+        )?;
+        check(counts.outcome(&[2]) == changed, "disagreement must fail")?;
         counts.changed.push(14);
-        assert_eq!(counts.outcome(&[]), changed);
+        check(counts.outcome(&[]) == changed, "changed export must fail")?;
+        Ok(())
     }
 }

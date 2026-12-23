@@ -14,6 +14,12 @@ mod dstar;
 mod station;
 pub use aprs::{AprsMessage, AprsReport};
 pub use dstar::DstarReport;
+#[cfg(test)]
+pub(crate) use dstar::waveform::DirectCall;
+#[cfg(test)]
+pub(crate) use dstar::waveform::HeaderReference;
+#[cfg(test)]
+pub(crate) use dstar::waveform::native;
 pub(crate) use station::detect_tones;
 pub use station::{Station, Tone};
 
@@ -26,7 +32,7 @@ const MODE: u64 = 0xc23e_2046;
 const SQUELCH: u64 = 0xc23e_4744;
 const PRIORITY_ENABLED: u64 = 0xc0c0_1011;
 
-fn frequencies(cpu: &Cpu<'_>) -> Result<[u32; 2]> {
+pub(crate) fn frequencies(cpu: &Cpu<'_>) -> Result<[u32; 2]> {
     if cpu.get_data().devices.peer.receivers_ready {
         Ok([num(cpu, TUNING, 4)?, num(cpu, TUNING + 36, 4)?])
     } else {
@@ -156,7 +162,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires reply mode, a positive delay and frequency, and a deadline
+    /// Requires DSP service, a positive delay and frequency, and a deadline
     /// within the 32-bit guest tick counter.
     pub fn schedule_signal(
         &mut self,
@@ -263,7 +269,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires an unlocked idle receiver at Home in reply mode.
+    /// Requires an unlocked idle receiver at Home with DSP service.
     /// The guest can reject a scan after processing the switch.
     pub fn start_scan(&mut self) -> Result<()> {
         ensure!(self.try_start_scan()?, "firmware did not start scan");
@@ -292,8 +298,8 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires a recognized scan on an unlocked radio at Home in reply
-    /// mode. A failed stop can leave the guest scanning.
+    /// Requires a recognized scan on an unlocked radio at Home with DSP
+    /// service. A failed stop can leave the guest scanning.
     pub fn stop_scan(&mut self) -> Result<()> {
         self.require_scan_home()?;
         let key = match self.scan_mode()? & !0x10 {
@@ -312,8 +318,8 @@ impl Radio {
     pub(crate) fn require_scan_home(&self) -> Result<()> {
         self.require_unlocked()?;
         ensure!(
-            self.dsp == DspMode::Reply && display::navigation(&self.cpu)?.0 == View::Home,
-            "scan requires Home and DSP reply mode"
+            self.dsp != DspMode::Timeout && display::navigation(&self.cpu)?.0 == View::Home,
+            "scan requires Home and DSP service"
         );
         Ok(())
     }
@@ -325,7 +331,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires reply mode and a nonzero frequency. An execution error
+    /// Requires DSP service and a nonzero frequency. An execution error
     /// can occur after the environment changes.
     pub fn set_signal(&mut self, frequency_hz: u32, strength: u8) -> Result<()> {
         self.set_station(Station::carrier(frequency_hz, strength))
@@ -336,9 +342,9 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires reply mode. Interrupt processing can fail after removal.
+    /// Requires DSP service. Interrupt processing can fail after removal.
     pub fn clear_signals(&mut self) -> Result<()> {
-        ensure!(self.dsp == DspMode::Reply, "signal requires DSP reply mode");
+        ensure!(self.dsp != DspMode::Timeout, "signal requires DSP service");
         self.cancel_schedule();
         let devices = &mut self.cpu.get_data_mut().devices;
         devices.signals.clear();
@@ -360,7 +366,7 @@ impl Radio {
 
     pub(crate) fn restore_signals(&mut self, signals: Vec<Station>) -> Result<()> {
         if !signals.is_empty() {
-            ensure!(self.dsp == DspMode::Reply, "signal requires DSP reply mode");
+            ensure!(self.dsp != DspMode::Timeout, "signal requires DSP service");
             for station in signals {
                 station::apply(&mut self.cpu.get_data_mut().devices, station);
             }

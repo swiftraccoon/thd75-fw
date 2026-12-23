@@ -44,9 +44,23 @@ fn check_title(radio: &mut Radio, code: &str) -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn menu_walk() -> Result<()> {
+fn menu_walk() -> Result<(), Box<dyn std::error::Error>> {
+    Ok(walk_titles(stock()?)?)
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn firmware_dsp_menu_walk() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?;
+    let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
+    let images = Images::load(Path::new(&dir), boot.as_deref())?;
+    Ok(walk_titles(Radio::start(images)?)?)
+}
+
+fn walk_titles(mut radio: Radio) -> Result<()> {
     use Key::*;
-    let mut radio = stock()?;
+    // The live DSP can commit the missing AMBE status before Home.
+    let initial_writes = radio.cpu.get_data().nor.bus_writes;
     let home = radio.frame_digest()?;
     assert_eq!(
         home,
@@ -114,7 +128,12 @@ fn menu_walk() -> Result<()> {
     assert_eq!(state.devices.key_irqs, 381); // 71- is unavailable and receives no scan.
     assert_eq!(images::digest(&state.devices.card.disk), disk);
     assert_eq!(state.nor.data, settings);
-    assert_eq!(state.nor.bus_writes, 0);
+    assert_eq!(state.nor.bus_writes, initial_writes);
+    if radio.dsp == DspMode::Firmware {
+        assert_eq!(radio.telemetry().dsp_timeouts, 0);
+    } else {
+        assert_eq!(initial_writes, 0);
+    }
     assert_eq!(codes.len(), 213);
     assert_eq!(
         unavailable,
@@ -144,7 +163,7 @@ fn menu_walk() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn fm_mode_save_cancel_and_cold_reload() -> Result<()> {
+fn fm_mode_save_cancel_and_cold_reload() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock()?;
     let disk = images::digest(&radio.cpu.get_data().devices.card.disk);
     let saved = radio.cpu.get_data().nor.data.clone();
@@ -217,9 +236,27 @@ fn fm_mode_save_cancel_and_cold_reload() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn recorded_menu_bmps() -> Result<()> {
+fn recorded_menu_bmps() -> Result<(), Box<dyn std::error::Error>> {
+    Ok(check_menu_bmps(stock()?)?)
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn firmware_dsp_recorded_menu_bmps() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?;
+    let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
+    let radio = Radio::open(
+        Path::new(&dir),
+        boot.as_deref(),
+        None,
+        DspMode::Firmware,
+        None,
+    )?;
+    Ok(check_menu_bmps(radio)?)
+}
+
+fn check_menu_bmps(mut radio: Radio) -> Result<()> {
     use Key::*;
-    let mut radio = stock()?;
     radio.assign_capture(MicKey::Pf1)?;
     // Selecting 942 leaves the Configuration icon selected. Three upward
     // movements on the grid reach the same SD Card selection as the recording.
@@ -252,7 +289,7 @@ fn recorded_menu_bmps() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn editor_save_cancel_and_reload() -> Result<()> {
+fn editor_save_cancel_and_reload() -> Result<(), Box<dyn std::error::Error>> {
     use Key::*;
     let mut radio = stock()?;
     for (code, steps) in [
@@ -307,7 +344,7 @@ fn editor_save_cancel_and_reload() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn numeric_shortcuts_report_the_current_editor() -> Result<()> {
+fn numeric_shortcuts_report_the_current_editor() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock()?;
     for code in ["101", "901", "903", "906", "700"] {
         radio.press(Key::Menu)?;
@@ -340,7 +377,7 @@ fn numeric_shortcuts_report_the_current_editor() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn capture_from_a_custom_assignment_and_text_editor() -> Result<()> {
+fn capture_from_a_custom_assignment_and_text_editor() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock()?;
     radio.select_menu("942")?;
     radio.press(Key::Enter)?;
@@ -361,7 +398,7 @@ fn capture_from_a_custom_assignment_and_text_editor() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn capture_after_retuning_and_recalling_memory() -> Result<()> {
+fn capture_after_retuning_and_recalling_memory() -> Result<(), Box<dyn std::error::Error>> {
     let stock = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
     let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
     let mut radio = Radio::open(&stock, boot.as_deref(), None, DspMode::Reply, None)?;
@@ -379,7 +416,7 @@ fn capture_after_retuning_and_recalling_memory() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn alternate_boot_menus() -> Result<()> {
+fn alternate_boot_menus() -> Result<(), Box<dyn std::error::Error>> {
     let path = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
     let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
     // Each group has additional trailing titles on one set of inputs.
@@ -416,7 +453,7 @@ fn alternate_boot_menus() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn checklist_toggle_cancel_and_commit() -> Result<()> {
+fn checklist_toggle_cancel_and_commit() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock()?;
     for code in ["181", "406", "509", "551", "631", "911", "960"] {
         radio.select_menu(code)?;
@@ -446,7 +483,7 @@ fn checklist_toggle_cancel_and_commit() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn nested_audio_clock_and_group_editors() -> Result<()> {
+fn nested_audio_clock_and_group_editors() -> Result<(), Box<dyn std::error::Error>> {
     use Key::*;
     let mut radio = stock()?;
     radio.select_menu("950")?;
@@ -492,12 +529,12 @@ fn nested_audio_clock_and_group_editors() -> Result<()> {
     radio.select_menu("102")?;
     radio.press(Enter)?;
     assert_eq!(radio.screen()?.state, View::Editor);
-    radio.cancel_edit()
+    Ok(radio.cancel_edit()?)
 }
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn list_and_information_dialogs_keep_their_menu_number() -> Result<()> {
+fn list_and_information_dialogs_keep_their_menu_number() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock()?;
     for code in ["200", "300", "840", "922", "991"] {
         radio.select_menu(code)?;
@@ -510,5 +547,162 @@ fn list_and_information_dialogs_keep_their_menu_number() -> Result<()> {
         radio.press(Key::Menu)?;
     }
     assert_eq!(radio.cpu.get_data().nor.bus_writes, 0);
+    Ok(())
+}
+
+const RECORDING_FOLDER: &str = "/KENWOOD/TH-D75/REC";
+
+fn firmware_images() -> Result<Images> {
+    let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
+    let boot = env::var_os("THD75_BOOT")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    Images::load(&dir, boot.as_deref())
+}
+
+fn firmware_stock() -> Result<Radio> {
+    Radio::with_dsp(firmware_images()?, DspMode::Firmware)
+}
+
+fn recording_tone(hz: f64) -> Vec<i16> {
+    (0..dsp::Block::PCM_RATE)
+        .map(|i| {
+            let phase = std::f64::consts::TAU * hz * f64::from(i) / f64::from(dsp::Block::PCM_RATE);
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a 12,000 amplitude test tone fits signed PCM16"
+            )]
+            let sample = (12_000.0 * phase.sin()).round() as i16;
+            sample
+        })
+        .collect()
+}
+
+fn start_recording(radio: &mut Radio) -> Result<()> {
+    radio.select_menu("301")?;
+    for key in [Key::Enter, Key::Down, Key::Enter, Key::Menu] {
+        radio.press(key)?;
+    }
+    Ok(())
+}
+
+fn stop_recording(radio: &mut Radio) -> Result<()> {
+    radio.select_menu("301")?;
+    for key in [Key::Enter, Key::Up, Key::Enter, Key::Menu] {
+        radio.press(key)?;
+    }
+    Ok(())
+}
+
+fn recorded_files(radio: &Radio) -> Result<Vec<SdEntry>> {
+    Ok(radio
+        .sd_entries(RECORDING_FOLDER)?
+        .into_iter()
+        .filter(|entry| !entry.directory)
+        .collect())
+}
+
+fn record_wav_with(images: Images, ticks: u16) -> Result<Vec<u8>> {
+    let mut radio = Radio::with_dsp(images, DspMode::Firmware)?;
+    radio.set_signal(144_000_000, 128)?;
+    radio.set_dsp_audio(144_000_000, &recording_tone(700.0))?;
+    start_recording(&mut radio)?;
+    radio.advance(ticks)?;
+    stop_recording(&mut radio)?;
+    let files = recorded_files(&radio)?;
+    let file = files.first().context("missing recording file")?;
+    radio.sd_read(&format!("{RECORDING_FOLDER}/{}", file.name))
+}
+
+fn record_wav(ticks: u16) -> Result<Vec<u8>> {
+    record_wav_with(firmware_images()?, ticks)
+}
+
+#[test]
+#[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
+fn recording_exports_complete_buffers_and_menu_300_lists_files()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut empty = firmware_stock()?;
+    empty.select_menu("300")?;
+    empty.press(Key::Enter)?;
+    assert_eq!(empty.screen()?.state, View::Panel, "empty recording list");
+    assert_eq!(
+        empty.screen()?.code.as_deref(),
+        Some("300"),
+        "empty recording list code"
+    );
+    let empty_frame = empty.frame_digest()?;
+    empty.press(Key::Left)?;
+    empty.press(Key::Menu)?;
+
+    let one = record_wav(150)?;
+    assert_eq!(one.len(), 44 + 32_000, "1.5 s recording length");
+    assert!(one.starts_with(b"RIFF"), "missing RIFF header");
+    assert_eq!(one.get(8..12), Some(b"WAVE".as_slice()), "missing WAVE tag");
+    assert_eq!(
+        one.get(36..40),
+        Some(b"data".as_slice()),
+        "missing data chunk"
+    );
+
+    let two = record_wav(250)?;
+    assert_eq!(two.len(), 44 + 64_000, "2.5 s recording length");
+
+    let mut early = firmware_stock()?;
+    early.set_signal(144_000_000, 128)?;
+    early.set_dsp_audio(144_000_000, &recording_tone(700.0))?;
+    start_recording(&mut early)?;
+    early.advance(50)?;
+    stop_recording(&mut early)?;
+    let early_files = recorded_files(&early)?;
+    assert_eq!(early_files.len(), 1, "early stop file count");
+    let early_file = early_files.first().context("missing early recording")?;
+    assert_eq!(early_file.size, 44, "early stop wrote a payload");
+    let early_wav = early.sd_read(&format!("{RECORDING_FOLDER}/{}", early_file.name))?;
+    assert_eq!(early_wav.len(), 44, "early stop WAV length");
+    assert_eq!(
+        early_wav.get(40..44),
+        Some(0_u32.to_le_bytes().as_slice()),
+        "early stop data chunk length"
+    );
+
+    let mut radio = firmware_stock()?;
+    radio.set_signal(144_000_000, 128)?;
+    radio.set_dsp_audio(144_000_000, &recording_tone(700.0))?;
+    start_recording(&mut radio)?;
+    radio.advance(150)?;
+    stop_recording(&mut radio)?;
+    let files = recorded_files(&radio)?;
+    assert_eq!(files.len(), 1, "expected one recording");
+    assert_eq!(
+        files.first().context("missing recording")?.name,
+        "14122026_132158.wav",
+        "default recording filename"
+    );
+    radio.select_menu("300")?;
+    radio.press(Key::Enter)?;
+    assert_eq!(radio.screen()?.state, View::Panel, "recording list");
+    assert_ne!(
+        radio.frame_digest()?,
+        empty_frame,
+        "recording list did not show the file"
+    );
+    radio.press(Key::Left)?;
+    radio.press(Key::Menu)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
+fn recording_reset_and_boot_export_identical_wavs() -> Result<(), Box<dyn std::error::Error>> {
+    let reset = record_wav(150)?;
+    let reset_again = record_wav(150)?;
+    assert_eq!(reset, reset_again, "reset recordings differ");
+    if let Some(boot) = env::var_os("THD75_BOOT").filter(|value| !value.is_empty()) {
+        let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
+        let boot_images = Images::load(&dir, Some(Path::new(&boot)))?;
+        let boot_wav = record_wav_with(boot_images, 150)?;
+        assert_eq!(reset, boot_wav, "reset and boot recordings differ");
+    }
     Ok(())
 }

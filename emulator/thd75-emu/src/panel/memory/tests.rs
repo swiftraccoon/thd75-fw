@@ -15,7 +15,8 @@ fn stock() -> Result<Radio> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn property_edits_persist_and_lockout_excludes_a_carrier() -> Result<()> {
+fn property_edits_persist_and_lockout_excludes_a_carrier() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut r = stock()?;
     assert!(
         r.memory_channels()?.is_empty(),
@@ -64,7 +65,7 @@ fn property_edits_persist_and_lockout_excludes_a_carrier() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn group_link_filters_channels_and_clears_at_menu_203() -> Result<()> {
+fn group_link_filters_channels_and_clears_at_menu_203() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     r.store_memory(12)?;
     r.tune(144_025)?;
@@ -106,7 +107,8 @@ fn group_link_filters_channels_and_clears_at_menu_203() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn program_scan_wraps_between_guest_limits_and_reverses() -> Result<()> {
+fn program_scan_wraps_between_guest_limits_and_reverses() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut r = stock()?;
     r.store_program_limit(49, true)?;
     assert_eq!(r.program_limits(49)?, (None, Some(144_000_000)));
@@ -138,12 +140,13 @@ fn program_scan_wraps_between_guest_limits_and_reverses() -> Result<()> {
     let previous = r.frequency_hz()?;
     r.advance(10)?;
     assert!(r.frequency_hz()? < previous, "scan still ascending");
-    r.stop_scan()
+    Ok(r.stop_scan()?)
 }
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn band_a_declines_wfm_at_home_and_in_a_mixed_memory_list() -> Result<()> {
+fn band_a_declines_wfm_at_home_and_in_a_mixed_memory_list() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut r = stock()?;
     r.tap(PanelKey::Ab)?;
     r.tune(90_000)?;
@@ -169,7 +172,7 @@ fn band_a_declines_wfm_at_home_and_in_a_mixed_memory_list() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn invalid_inputs_do_not_press_guest_keys() -> Result<()> {
+fn invalid_inputs_do_not_press_guest_keys() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     assert!(
         r.scan_direction(false).is_err(),

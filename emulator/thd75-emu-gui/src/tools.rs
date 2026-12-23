@@ -6,19 +6,55 @@
 
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::{self, Button, Color32, RichText, Ui};
+use thd75_emu::dsp::Probe;
 use thd75_emu::{CatalogPatch, DspMode, GuestState, MenuEntry, Radio, Snapshot, View};
 
 use crate::{App, Pending, Source};
 
+mod audio;
 mod files;
 mod memories;
+pub(super) mod receiver;
 mod script;
 mod signals;
 
 const ACCENT: Color32 = Color32::from_rgb(110, 218, 203);
+const PROBES: [Probe; 5] = [
+    Probe::Startup,
+    Probe::Handshake,
+    Probe::Stream,
+    Probe::Receive,
+    Probe::Continuous,
+];
+
+const fn probe_button(probe: Probe) -> (&'static str, &'static str) {
+    match probe {
+        Probe::Startup => (
+            "DSP startup report",
+            "Inspect the loaded DSP image and startup trace.",
+        ),
+        Probe::Handshake => (
+            "DSP handshake",
+            "Trace three DSP messages and twelve ARM commands through Home on a fresh guest.",
+        ),
+        Probe::Stream => (
+            "DSP stream",
+            "Compare 12 tagged frames with a separate DSP loopback run. The first packet stays unread.",
+        ),
+        Probe::Receive => (
+            "DSP receive",
+            "Compare band A with and without Monitor, then trace a synthetic impulse in a fresh guest.",
+        ),
+        Probe::Continuous => (
+            "DSP continuous",
+            "Trace buffered band A audio as the carrier drops and returns in one uninterrupted guest run.",
+        ),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Action {
+    Audio(audio::Action),
     Checkpoint,
     SaveReplay,
     Files(files::Action),
@@ -32,7 +68,8 @@ pub(super) enum Action {
     Snapshot,
     Rewind,
     Refresh,
-    DspReport,
+    DspReport(Probe),
+    DspReceiver(receiver::Action),
     CopyProfile,
     Catalog,
     Select([u8; 3]),
@@ -53,6 +90,7 @@ pub(super) struct Readings {
     watching: bool,
     band: char,
     signals: Vec<(u32, u8)>,
+    clips: Vec<u32>,
     saved: bool,
 }
 
@@ -75,14 +113,17 @@ impl Readings {
             watching: radio.priority_enabled()?,
             band: radio.active_band()?,
             signals: radio.signals().iter().map(|(&f, &s)| (f, s)).collect(),
+            clips: radio.dsp_audio_sources().collect(),
             saved,
         })
     }
 }
 
 pub(super) enum Reply {
+    Audio(Vec<i32>),
     SavedReplay(std::path::PathBuf),
-    DspReport(String),
+    DspReport(Probe, String),
+    DspReceiver(Option<receiver::History>),
     Files(files::Reply),
     Memories(memories::Reply),
     Lab(signals::Reply),
@@ -105,8 +146,10 @@ impl Reply {
             Self::Notice(text) => Some(text),
             Self::Memories(data) => Some(&data.status),
             Self::Selected => Some("accepted"),
-            Self::SavedReplay(_)
-            | Self::DspReport(_)
+            Self::Audio(_)
+            | Self::SavedReplay(_)
+            | Self::DspReport(..)
+            | Self::DspReceiver(_)
             | Self::Titles(_)
             | Self::Files(_)
             | Self::Lab(_) => None,
@@ -134,7 +177,9 @@ impl Action {
             Self::Files(a) => a.recoverable(error),
             Self::Memories(a) => a.recoverable(),
             Self::Lab(a) => a.recoverable(),
-            Self::PreparePf1
+            Self::Audio(audio::Action::Listen) => false,
+            Self::Audio(_)
+            | Self::PreparePf1
             | Self::Catalog
             | Self::Snapshot
             | Self::Refresh
@@ -151,9 +196,10 @@ impl Action {
         output: Option<&std::path::Path>,
     ) -> Result<Reply> {
         let message = match self {
-            Self::SaveReplay | Self::Checkpoint | Self::DspReport => {
+            Self::SaveReplay | Self::Checkpoint | Self::DspReport(_) | Self::DspReceiver(_) => {
                 anyhow::bail!("this action requires the session worker")
             }
+            Self::Audio(action) => return action.run(radio, source),
             Self::Files(a) => return a.run(radio).map(Reply::Files),
             Self::Memories(a) => return a.run(radio).map(Reply::Memories),
             Self::Lab(a) => return a.run(radio).map(Reply::Lab),
@@ -241,6 +287,7 @@ impl Action {
 enum Tab {
     #[default]
     Signals,
+    Audio,
     Memories,
     Files,
     Lab,
@@ -252,6 +299,7 @@ enum Tab {
 pub(super) struct Tools {
     pub(super) open: bool,
     tab: Tab,
+    pub(super) audio: audio::Manager,
     memories: memories::Manager,
     files: files::Manager,
     lab: signals::Manager,
@@ -263,7 +311,8 @@ pub(super) struct Tools {
     frequency: String,
     strength: u8,
     saved_replay: Option<std::path::PathBuf>,
-    dsp_report: Option<String>,
+    dsp_report: Option<(Probe, String)>,
+    dsp_receiver: Option<receiver::History>,
     message: Option<Result<&'static str>>,
 }
 
@@ -272,6 +321,7 @@ impl Default for Tools {
         Self {
             open: false,
             tab: Tab::Signals,
+            audio: audio::Manager::default(),
             memories: memories::Manager::default(),
             files: files::Manager::default(),
             lab: signals::Manager::default(),
@@ -284,6 +334,7 @@ impl Default for Tools {
             strength: 128,
             saved_replay: None,
             dsp_report: None,
+            dsp_receiver: None,
             message: None,
         }
     }
@@ -334,6 +385,14 @@ fn parse_mhz(text: &str) -> Result<u32> {
 }
 
 impl Tools {
+    pub(super) fn live_audio(&self) -> bool {
+        self.audio.enabled()
+            && self
+                .readings
+                .as_ref()
+                .is_some_and(|rx| !rx.clips.is_empty())
+    }
+
     pub(super) fn playback_summary(&self) -> Option<String> {
         let data = self.readings.as_ref()?;
         let [a, b] = data.frequencies.map(frequency);
@@ -346,9 +405,10 @@ impl Tools {
     }
 
     pub(super) fn accept(&mut self, readings: Readings, result: Option<Result<Reply>>) {
-        // Only a freshly requested report is valid for this frame. A
-        // restart, reload or other worker reply invalidates the old text.
+        // A restart, reload or unrelated reply invalidates both the
+        // loaded image's report and the temporary receiver.
         self.dsp_report = None;
+        self.dsp_receiver = None;
         if self
             .readings
             .as_ref()
@@ -360,6 +420,10 @@ impl Tools {
         self.readings = Some(readings);
         if let Some(result) = result {
             self.message = match result {
+                Ok(Reply::Audio(samples)) => {
+                    self.audio.listen(&samples);
+                    Some(Ok("Advanced two seconds of guest time."))
+                }
                 Ok(Reply::Memories(reply)) => {
                     self.memories.accept(reply);
                     None
@@ -376,8 +440,12 @@ impl Tools {
                     self.saved_replay = Some(path);
                     Some(Ok("Replay saved."))
                 }
-                Ok(Reply::DspReport(text)) => {
-                    self.dsp_report = Some(text);
+                Ok(Reply::DspReport(probe, text)) => {
+                    self.dsp_report = Some((probe, text));
+                    None
+                }
+                Ok(Reply::DspReceiver(history)) => {
+                    self.dsp_receiver = history;
                     None
                 }
                 Ok(Reply::Titles(list)) => {
@@ -397,11 +465,34 @@ impl Tools {
         }
     }
     fn reset_lists(&mut self) {
+        self.audio.cancel_picker();
         self.dsp_report = None;
+        self.dsp_receiver = None;
         self.catalog.clear();
         self.memories.reset();
         self.files.reset();
         self.lab.reset();
+    }
+
+    fn close(&mut self) {
+        self.open = false;
+        self.audio.cancel_picker();
+        self.dsp_report = None;
+        self.dsp_receiver = None;
+    }
+
+    fn footer(&self, ui: &mut Ui, pending: Pending) {
+        let _separator = ui.separator();
+        if pending != Pending::None {
+            let _spinner = ui.spinner();
+        } else if let Some(result) = &self.message {
+            let _message = match result {
+                Ok(msg) => ui.colored_label(ACCENT, *msg),
+                Err(error) => ui.colored_label(Color32::LIGHT_RED, format!("{error:#}")),
+            };
+        } else {
+            let _weak = ui.weak("Automatic ticks pause while Tools is open.");
+        }
     }
 
     pub(super) fn editing_text(&self) -> bool {
@@ -638,28 +729,40 @@ impl Tools {
     }
 
     fn execution(&mut self, ui: &mut Ui, source: &Source, ready: bool) -> Option<Action> {
-        let Some(report) = &self.dsp_report else {
-            let inspect = ui.horizontal(|ui| {
-                let clicked = ui.button("DSP startup report").clicked();
-                let _tip = ui.weak("Inspect the loaded DSP image and startup trace.");
-                clicked.then_some(Action::DspReport)
+        if let Some(history) = &self.dsp_receiver {
+            return history.draw(ui).map(Action::DspReceiver);
+        }
+        let Some((probe, report)) = &self.dsp_report else {
+            let inspect = ui.horizontal_wrapped(|ui| {
+                let mut action = None;
+                for probe in PROBES {
+                    let (label, help) = probe_button(probe);
+                    if ui.button(label).on_hover_text(help).clicked() {
+                        action = Some(Action::DspReport(probe));
+                    }
+                }
+                if let Some(start) = receiver::start_button(ui, source) {
+                    action = Some(Action::DspReceiver(start));
+                }
+                action
             });
             return self.execution_controls(ui, source, ready).or(inspect.inner);
         };
+        let (title, _) = probe_button(*probe);
         let mut back = false;
         let mut next = None;
-        let _buttons = ui.horizontal(|ui| {
-            let _title = ui.strong("DSP startup report");
+        let _buttons = ui.horizontal_wrapped(|ui| {
+            let _title = ui.strong(title);
             if ui.button("Copy report").clicked() {
                 ui.ctx().copy_text(report.clone());
             }
             if ui.button("Refresh report").clicked() {
-                next = Some(Action::DspReport);
+                next = Some(Action::DspReport(*probe));
             }
             back = ui.button("Back to execution").clicked();
         });
         let _scroll = egui::ScrollArea::both()
-            .id_salt("dsp-startup")
+            .id_salt(title)
             .max_height(276.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -748,7 +851,7 @@ impl Tools {
                 let _note = ui.label("Simulate a front PF1 assignment via virtual backup and restore. Both radios restart, losing unsaved tuning and snapshots.");
                 if ui
                     .add_enabled(
-                        ready && source.dsp == DspMode::Reply,
+                        ready && source.dsp != DspMode::Timeout,
                         Button::new("Prepare PF1 and restart"),
                     )
                     .clicked()
@@ -778,6 +881,7 @@ impl App {
         let home = self.screen.as_ref().is_some_and(|s| s.state == View::Home) && !self.keys.locked;
         let mut next = None;
         let mut close = false;
+        let receiver_open = self.tools.dsp_receiver.is_some();
         let response = egui::Modal::new(egui::Id::unique("thd75-tools"))
             .frame(
                 egui::Frame::popup(ui.style())
@@ -795,6 +899,7 @@ impl App {
                 let _horizontal = ui.horizontal(|ui| {
                     for (tab, label) in [
                         (Tab::Signals, "Signals"),
+                        (Tab::Audio, "Audio"),
                         (Tab::Memories, "Memories"),
                         (Tab::Files, "SD card"),
                         (Tab::Lab, "Lab"),
@@ -820,7 +925,7 @@ impl App {
                 let _separator = ui.separator();
                 let _add_enabled_ui = ui.add_enabled_ui(self.request == Pending::None, |ui| {
                     let ready = home && !self.keys.scanning();
-                    let reply = self.source.dsp == DspMode::Reply;
+                    let receiving = self.source.dsp != DspMode::Timeout;
                     next = match self.tools.tab {
                         Tab::Profiles | Tab::Files if self.source.compare => {
                             let _note = ui.label("Use a single radio to manage files or profiles.");
@@ -829,51 +934,43 @@ impl App {
                         Tab::Memories => self
                             .tools
                             .memories
-                            .draw(ui, ready && reply)
+                            .draw(ui, ready && receiving)
                             .map(Action::Memories),
                         Tab::Files => self.tools.files.draw(ui, ready).map(Action::Files),
-                        Tab::Lab if reply => self.tools.lab.draw(ui, home).map(Action::Lab),
+                        Tab::Lab if receiving => self.tools.lab.draw(ui, home).map(Action::Lab),
                         Tab::Execution => self.tools.execution(ui, &self.source, ready),
                         Tab::Profiles => self.tools.profiles(ui, &self.source),
                         Tab::Menus => self.tools.menus(ui, home && !self.keys.scanning()),
-                        Tab::Signals if self.source.dsp == DspMode::Reply => {
-                            self.tools.receiver(ui, home)
+                        Tab::Audio => {
+                            self.tools
+                                .audio
+                                .draw(ui, &self.source, self.tools.readings.as_ref())
                         }
+                        Tab::Signals if receiving => self.tools.receiver(ui, home),
                         Tab::Signals | Tab::Lab => {
-                            let _label =
-                                ui.label("Choose DSP reply in Setup for signal and scan controls.");
+                            let _status = ui.label("DSP startup timed out without a reply.");
+                            let _label = ui.label(
+                                "Choose DSP reply or DSP firmware in Setup for receiver controls.",
+                            );
                             None
                         }
                     };
                 });
-                let _separator = ui.separator();
-                if self.request != Pending::None {
-                    let _spinner = ui.spinner();
-                } else if let Some(result) = &self.tools.message {
-                    match result {
-                        Ok(msg) => {
-                            let _colored_label = ui.colored_label(ACCENT, *msg);
-                        }
-                        Err(error) => {
-                            let _colored_label =
-                                ui.colored_label(Color32::LIGHT_RED, format!("{error:#}"));
-                        }
-                    }
-                } else {
-                    let _weak = ui.weak("Automatic ticks pause while Tools is open.");
-                }
+                self.tools.footer(ui, self.request);
             });
         if self.request != Pending::None {
             return None;
         }
         if close || response.should_close() {
-            self.tools.open = false;
-            self.tools.dsp_report = None;
+            self.tools.close();
             self.pace.reset();
             ui.ctx().request_repaint();
-            return None;
+            next = None;
         }
-        next
+        // A tab switch can issue a new request of its own. Otherwise
+        // explicitly release the temporary CPUs on the worker thread.
+        let release = receiver_open && self.tools.dsp_receiver.is_none();
+        next.or_else(|| release.then_some(Action::DspReceiver(receiver::Action::Stop)))
     }
 }
 
@@ -881,12 +978,26 @@ impl App {
 mod tests {
     use super::*;
 
+    fn check(
+        condition: bool,
+        message: impl Into<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into().into())
+        }
+    }
+
     #[test]
-    fn dsp_report_fits_tools_and_only_runs_on_request() -> Result<()> {
+    fn dsp_report_fits_tools_and_only_runs_on_request() -> Result<(), Box<dyn std::error::Error>> {
         let ctx = egui::Context::default();
         let (source, _) = crate::parse(["stock".into()].into_iter())?;
         let mut tools = Tools {
-            dsp_report: Some(format!("{}\n", "1234567890".repeat(20)).repeat(200)),
+            dsp_report: Some((
+                Probe::Startup,
+                format!("{}\n", "1234567890".repeat(20)).repeat(200),
+            )),
             ..Tools::default()
         };
         for _ in 0..3 {
@@ -902,7 +1013,9 @@ mod tests {
             })
             .drop_without_applying_deltas();
         }
-        assert_eq!(Action::DspReport.script().as_deref(), Some(""));
+        for probe in PROBES {
+            assert_eq!(Action::DspReport(probe).script().as_deref(), Some(""));
+        }
         tools.reset_lists();
         assert!(
             tools.dsp_report.is_none(),
@@ -912,13 +1025,55 @@ mod tests {
     }
 
     #[test]
-    fn scan_label_preserves_mode_and_direction() {
-        assert_eq!(scan_description(0x12), "Program scan   descending");
-        assert_eq!(scan_description(7), "Group link scan   ascending");
+    fn dsp_buttons_wrap_into_a_narrow_execution_panel() -> Result<(), Box<dyn std::error::Error>> {
+        let ctx = egui::Context::default();
+        let (source, _) = crate::parse(["stock".into()].into_iter())?;
+        let mut tools = Tools::default();
+        for width in [704.0, 240.0] {
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing = egui::vec2(9.0, 9.0);
+                assert_eq!(tools.execution(ui, &source, true), None);
+                assert!(
+                    ui.min_rect().width() <= width + 1.0,
+                    "buttons exceed {width}"
+                );
+            });
+            for probe in PROBES {
+                let label = probe_button(probe).0;
+                assert!(
+                    output.shapes.iter().any(|shape| {
+                        matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)
+                    }),
+                    "missing {label} at {width}"
+                );
+            }
+            assert!(
+                output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Start DSP receiver")
+                }),
+                "missing receiver start at {width}"
+            );
+            output.drop_without_applying_deltas();
+        }
+        Ok(())
     }
 
     #[test]
-    fn exact_frequency_entry() -> Result<()> {
+    fn scan_label_preserves_mode_and_direction() -> Result<(), Box<dyn std::error::Error>> {
+        check(
+            scan_description(0x12) == "Program scan   descending",
+            "wrong program scan label",
+        )?;
+        check(
+            scan_description(7) == "Group link scan   ascending",
+            "wrong group link scan label",
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn exact_frequency_entry() -> Result<(), Box<dyn std::error::Error>> {
         for hz in [1, 144_012_500, 433_500_000, u32::MAX] {
             assert_eq!(parse_mhz(&frequency(hz))?, hz);
         }

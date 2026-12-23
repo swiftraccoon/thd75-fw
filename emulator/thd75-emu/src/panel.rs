@@ -45,7 +45,7 @@ pub enum PanelKey {
 
 impl PanelKey {
     // Inverse of the keyboard task's V1.03 lookup at 0xC01925BC.
-    fn scan(self) -> Result<u8> {
+    pub(crate) fn scan(self) -> Result<u8> {
         match self {
             Self::Mode => Ok(0x33),
             Self::Menu => Ok(0x32),
@@ -266,7 +266,7 @@ impl Radio {
 
     fn require_operating(&self) -> Result<()> {
         self.require_shortcuts()?;
-        ensure!(self.dsp == DspMode::Reply, "tuning requires DSP reply mode");
+        ensure!(self.dsp != DspMode::Timeout, "tuning requires DSP service");
         ensure!(
             display::navigation(&self.cpu)?.0 == View::Home,
             "return Home to tune or access a channel"
@@ -292,7 +292,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires Home in [`DspMode::Reply`]. Rejects out-of-range input,
+    /// Requires Home with DSP service. Rejects out-of-range input,
     /// interrupted entry or a frequency the guest did not select to within
     /// one kHz. The guest may already have rounded or changed the frequency.
     pub fn tune(&mut self, khz: u32) -> Result<()> {
@@ -318,7 +318,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires Home with DSP replies and an entry from 1 to 999999 kHz.
+    /// Requires Home with DSP service and an entry from 1 to 999999 kHz.
     /// Propagates key input and guest execution errors.
     pub fn try_tune(&mut self, khz: u32) -> Result<bool> {
         ensure!((1..=999_999).contains(&khz), "expected 1–999999 kHz");

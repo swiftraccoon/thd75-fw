@@ -2,10 +2,10 @@
 name = "thd75-emu-cli"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
-description = "Scripted TH-D75 emulation and display capture"
 license.workspace = true
 publish.workspace = true
+rust-version.workspace = true
+description = "Scripted TH-D75 emulation and display capture"
 
 [lints]
 workspace = true

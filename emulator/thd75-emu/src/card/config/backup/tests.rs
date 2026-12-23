@@ -19,7 +19,8 @@ fn base() -> Vec<u8> {
 }
 
 #[test]
-fn dr_selections_preserve_file_order_and_significant_spaces() -> Result<()> {
+fn dr_selections_preserve_file_order_and_significant_spaces()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut data = base();
     for (start, call, hz, shift) in [
         (0x790, b"N0LAB  B", 438_500_000_u32, 5_000_000_u32),
@@ -54,7 +55,7 @@ fn dr_selections_preserve_file_order_and_significant_spaces() -> Result<()> {
 }
 
 #[test]
-fn invalid_dr_fields_affect_only_their_own_slot() -> Result<()> {
+fn invalid_dr_fields_affect_only_their_own_slot() -> Result<(), Box<dyn std::error::Error>> {
     let mut data = base();
     let hz = 145_500_000_u32;
     let expected = Some(DrSelection {
@@ -95,7 +96,7 @@ fn invalid_dr_fields_affect_only_their_own_slot() -> Result<()> {
 }
 
 #[test]
-fn startup_hints_are_not_import_rules() -> Result<()> {
+fn startup_hints_are_not_import_rules() -> Result<(), Box<dyn std::error::Error>> {
     let mut bytes = base();
     assert!(matching_inputs(&bytes).is_empty(), "unknown marker");
     for (&letter, input) in b"95A99697204030B1".iter().zip(0_u8..) {
@@ -110,7 +111,7 @@ fn startup_hints_are_not_import_rules() -> Result<()> {
 }
 
 #[test]
-fn selective_page_boundaries_and_conflicts() -> Result<()> {
+fn selective_page_boundaries_and_conflicts() -> Result<(), Box<dyn std::error::Error>> {
     let old = VirtualBackup::parse(base())?;
     let mut data = base();
     for n in [0, 5, 6, 12, 999] {
@@ -163,7 +164,7 @@ fn selective_page_boundaries_and_conflicts() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn virtual_merge_restores_and_reexports() -> Result<()> {
+fn virtual_merge_restores_and_reexports() -> Result<(), Box<dyn std::error::Error>> {
     let sections = std::env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?;
     let boot = std::env::var_os("THD75_BOOT");
     let mut radio = Radio::open(
@@ -230,7 +231,7 @@ fn guest(input: u8) -> Result<Radio> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn alternate_keypad_and_store_list_round_trip() -> Result<()> {
+fn alternate_keypad_and_store_list_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = guest(9)?;
     radio.tune(145_500)?;
     radio.store_memory(12)?;
@@ -255,7 +256,7 @@ fn alternate_keypad_and_store_list_round_trip() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn startup_input_restore_is_directional() -> Result<()> {
+fn startup_input_restore_is_directional() -> Result<(), Box<dyn std::error::Error>> {
     let mut zero = guest(0)?;
     zero.tune(145_500)?;
     zero.store_memory(12)?;
@@ -263,7 +264,7 @@ fn startup_input_restore_is_directional() -> Result<()> {
     let mut two = guest(2)?;
     let result = backup.round_trip(&mut two)?;
     let BackupTrial::Exported(replay) = result else {
-        anyhow::bail!("unexpected result {result:?}");
+        return Err(anyhow::anyhow!("unexpected result {result:?}").into());
     };
     let report = backup.compare(&replay)?;
     assert_eq!(report.header_changed, 1);

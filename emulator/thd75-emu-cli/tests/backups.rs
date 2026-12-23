@@ -3,7 +3,7 @@
 
 //! Offline CLI reports should work without any firmware or profile.
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 use png as _;
 use std::{
     env, fs,
@@ -28,8 +28,16 @@ fn emu(dir: &Path) -> Command {
     cmd
 }
 
+fn check(condition: bool, message: impl Into<String>) -> Result<(), Box<dyn std::error::Error>> {
+    if condition {
+        Ok(())
+    } else {
+        Err(message.into().into())
+    }
+}
+
 #[test]
-fn virtual_backup_reports_and_conflicting_flags() -> Result<()> {
+fn virtual_backup_reports_and_conflicting_flags() -> Result<(), Box<dyn std::error::Error>> {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let dir = env::temp_dir().join(format!("thd75-backups-{}-{nonce}", std::process::id()));
     fs::create_dir(&dir)?;
@@ -73,7 +81,7 @@ fn virtual_backup_reports_and_conflicting_flags() -> Result<()> {
     let inspect = emu(&files.0)
         .args(["--inspect-config", "to.d75"])
         .output()?;
-    ensure!(inspect.status.success(), "{inspect:?}");
+    check(inspect.status.success(), format!("{inspect:?}"))?;
     let report = String::from_utf8(inspect.stdout)?;
     assert!(
         report.contains("DR selection 1  N0LAB  B  438500000 Hz  offset 5000000 Hz")
@@ -92,7 +100,7 @@ fn virtual_backup_reports_and_conflicting_flags() -> Result<()> {
     let diff = emu(&files.0)
         .args(["--diff-config", "from.d75", "to.d75"])
         .output()?;
-    ensure!(diff.status.success(), "{diff:?}");
+    check(diff.status.success(), format!("{diff:?}"))?;
     let report = String::from_utf8(diff.stdout)?;
     for field in [
         "First change at 0x0081  0x39 -> 0x41",

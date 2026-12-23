@@ -60,8 +60,8 @@ rolling_key  = (rolling_key + step) & 0xFF
 
 ### Critical invariant
 
-> **The rolling key is continuous across all lines.** Every hex pair —
-> whether on a `$`-prefixed metadata line or a data line — advances
+> **The rolling key is continuous across all lines.** Every hex pair,
+> whether on a `$`-prefixed metadata line or a data line, advances
 > the key by `step`. There is no per-line reset.
 
 ### Defaults
@@ -158,7 +158,7 @@ The Python byte scanner is O(n) on file size. The 43 MB updater scan
 takes roughly 100 ms on modern hardware. Most of the time goes to cipher
 decryption and Intel HEX parsing.
 
-The [Rust emulator reader](../emulator/thd75-emu/src/images/updater.rs)
+The [Rust emulator reader](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/images/updater.rs)
 supports one exact stock updater. It verifies all 43,324,928 bytes against
 SHA-256 `a76f0c80525c942c983bd62494109e15270380a6b5964d6c2a6b4726331f60ad`
 before reading the resource at file offsets `[128006, 43267621)`. It
@@ -255,7 +255,7 @@ the main image.
 
 ## Intel HEX records (packed binary form)
 
-The data inside each block is **packed** Intel HEX records — binary
+The data inside each block is **packed** Intel HEX records, binary
 bytes, NOT the usual `:LLAAAATT...` ASCII representation.
 
 ### Record layout
@@ -273,7 +273,7 @@ Byte LL+4  : CC (checksum byte)
 | Type | Name | Purpose |
 |------|------|---------|
 | `0x00` | Data | Write `LL` bytes at `(base_address + AAAA)` in the section image |
-| `0x01` | EOF | End of stream — stops parsing this block |
+| `0x01` | EOF | End of stream (stops parsing this block) |
 | `0x04` | Extended Linear Address | Set the upper 16 bits of `base_address` from the 2 data bytes; the lower 16 bits come from each subsequent `0x00` record's `AAAA` field |
 
 ### Notes
@@ -292,7 +292,7 @@ Byte LL+4  : CC (checksum byte)
 V1.03 produces 7 sections. The "Flash address" column below shows
 each section's **offset from the NOR flash base** (`0x60000000` in
 the OMAP-L138 memory map). The CPU-visible NOR source address is
-`0x60000000 + offset` — e.g. `FIRMWARE` is stored at `0x60200000`,
+`0x60000000 + offset`, for example `FIRMWARE` is stored at `0x60200000`,
 derived from offset `0x00200000`. That is not the main image's code-
 analysis base: its flat runtime mapping starts at DDR `0xC0000000`.
 The filenames `thd75-fw` writes use these offsets directly, matching
@@ -389,7 +389,7 @@ below include the start address and exclude the end address.
 | FIRMWARE span, including installed overlays | `[0x60200000, 0x60480000)` | `[0xC0000000, 0xC0280000)` |
 | Additional 512 KiB | `[0x60480000, 0x60500000)` | `[0xC0280000, 0xC0300000)` |
 
-The [emulator](../emulator/thd75-emu/src/images.rs) models the extra bytes
+The [emulator](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/images.rs) models the extra bytes
 as erased flash. The SHA-256 of `0x80000` bytes of `FF` is
 `043e238a765f7cfbc62596a50e53c8ffb6b188a99357b0ebede251725d67589f`.
 The physical tail remains unmeasured in both NOR and DDR. Leave it unmapped
@@ -513,7 +513,7 @@ For each entry `i` in the offset table:
 3. Padding bytes (typically `0xFF`) between the IEND and the next
    `offsets[i+1]` are correctly excluded by chunk-walking.
 
-The chunk-walk approach is exact, not heuristic — earlier versions of
+The chunk-walk approach is exact, not heuristic. Earlier versions of
 `thd75-fw` used `data.find(b"IEND")` which can produce false positives
 (e.g., when a tEXt chunk contains "IEND" as data) or truncate when a
 PNG's CRC happens to end in `0xFF`.
@@ -616,12 +616,12 @@ The Screen Capture row at `0xC005A5F8 + 6 × 27` holds three 16-bit values
 
 The ARM reads front key transitions over I²C. The physical matrix scan and
 debounce timing remain unmeasured. The
-[mic input model](../emulator/thd75-emu/src/mic.rs) supplies channel 2
+[mic input model](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/mic.rs) supplies channel 2
 samples and lets the ARM identify the key.
 
-The [front panel](../emulator/thd75-emu/src/panel.rs) encodes transitions
+The [front panel](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/panel.rs) encodes transitions
 for all 22 switches using the lookup at `0xC01925BC`. The
-[encoder](../emulator/thd75-emu/src/encoder.rs) shares GPIO bank 6
+[encoder](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/encoder.rs) shares GPIO bank 6
 interrupt 48 with the keyboard. Task 22 samples `GP6[10]` on each
 armed edge of `GP6[11]`. The emulator advances seven guest timer
 ticks per detent to let the firmware consume the movement. This interval
@@ -634,16 +634,16 @@ restore at `0xC0042FAE`, title render at `0xC0043084` and option-list
 render at `0xC0043C74`. Configuration bytes live in
 DDR `[0xC0C00000, 0xC0C50000)`. Menu writers send type-4 IPC messages through
 `ipc_send_msg_t4` at `0xC00116C6`. In emulation, the storage task commits
-the logical settings page to [virtual NOR](../emulator/thd75-emu/src/nor.rs)
+the logical settings page to [virtual NOR](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/nor.rs)
 and a fresh CPU can read the saved assignments. The
-[profile tests](../emulator/thd75-emu/src/profile.rs) check page migration
+[profile tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/profile.rs) check page migration
 when a settings sector fills. They also distinguish a live frequency
 change from a channel store. Storing a channel writes two logical pages
 and the reloaded guest can recall the frequency.
 
 ### Text and channel editors
 
-Menu 903 uses event 8. The [power-on message test](../emulator/thd75-emu/src/panel/memory/text.rs)
+Menu 903 uses event 8. The [power-on message test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/panel/memory/text.rs)
 observes its 16-byte draft at `0xC23E1E68`. The guest keypad cycles for
 0–9 and # occupy eleven 19-byte rows at `0xC014FEFC`. A/B deletes the
 character under the cursor or the preceding one at the end. Enter commits
@@ -651,7 +651,7 @@ the message. Replacing all 16 characters through panel events left the
 settings NOR write counter unchanged until confirmation.
 
 Use menu 200 for channel properties. In the
-[channel tests](../emulator/thd75-emu/src/panel/memory/tests.rs), entering
+[channel tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/panel/memory/tests.rs), entering
 the menu through F, MR and Menu could replace the channel frequency with
 the current VFO tuning. The ordinary list uses event 16, the store list
 17 and Set Property 18. The selected channel is a halfword at
@@ -666,22 +666,22 @@ the current VFO tuning. The ordinary list uses event 16, the store list
 
 Regular slots run from 0 to 999. In the flag and frequency tables the
 50 program scan pairs use slots `1000 + 2p` and `1001 + 2p` for lower
-and upper limits. Slot 1100 is Pri. The [scan helpers](../emulator/thd75-emu/src/panel/memory/scan.rs)
+and upper limits. Slot 1100 is Pri. The [scan helpers](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/panel/memory/scan.rs)
 use firmware keys for writes and read the tables for verification.
 
 ### Power and time
 
-In V1.03 the [power key](../emulator/thd75-emu/src/power.rs) maps to
+In V1.03 the [power key](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/power.rs) maps to
 `GP0[1]` on IRQ 42. In an emulated shutdown from Home the debounced press
 starts timer 3. After 101 ticks, task 1 enters state 4. The firmware
 commits 192 bytes at logical settings offset `0x300` and updates the power
 flag at offset `0x01`. It waits in state 5 for release. On the next boot,
 the settings restore both receivers, the active band and the VFO or
-memory selection. The [keypad tests](../emulator/thd75-emu/src/panel/tests.rs)
+memory selection. The [keypad tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/panel/tests.rs)
 also check that holding F toggles the lock at offset `0x10` and that it
 persists across a power cycle.
 
-The [RTC model](../emulator/thd75-emu/src/rtc.rs) uses six packed BCD
+The [RTC model](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/rtc.rs) uses six packed BCD
 registers at `0x01C23000` through `0x01C23014` in second, minute, hour,
 day, month and year order. Stock V1.03 selects minute interrupts at
 `0x01C23048`. Delivering IRQ 19 at a minute boundary lets the firmware
@@ -690,7 +690,7 @@ are a simulation parameter.
 
 ### Menu titles and startup inputs
 
-The [V1.03 menu catalog](../emulator/thd75-emu/src/display/catalog.rs)
+The [V1.03 menu catalog](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/display/catalog.rs)
 reads nine category records at `0xC014C0EC`, their 50 group records
 and 221 title records at `0xC014C1A8`. A 16-byte title record begins
 with a little-endian label index. The English string occupies the first
@@ -698,10 +698,10 @@ with a little-endian label index. The English string occupies the first
 keeps the current title index at `0xC23E207C`. This distinguishes
 repeated labels and identifies a dialog after numeric entry.
 
-The [Boot Program](../emulator/thd75-emu/src/boot.rs) samples bits 5–8
+The [Boot Program](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/boot.rs) samples bits 5–8
 of `0x01E26048` into `0xFFFF1FFE`. Application-only startup supplies the
 same byte. With factory settings the 16 modeled inputs produce 11
-distinct [settings images](../emulator/thd75-emu/src/startup.rs). The
+distinct [settings images](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/startup.rs). The
 selector at `0xC23E5765` controls the title filters at `0xC014BD4A`.
 
 | Input | Selector | Additional titles relative to input 0 |
@@ -712,7 +712,7 @@ selector at `0xC23E5765` controls the title filters at `0xC014BD4A`.
 
 With FM Radio Mode off, input 0 exposes 213 titles. Enabling it adds
 710 independently. A visible title can have a disabled editor. The
-[stock tests](../emulator/thd75-emu/src/stock_tests.rs) compare the
+[stock tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/stock_tests.rs) compare the
 catalog with the guest's menu walk and exercise both sets of additional
 titles. The modeled inputs have no verified mapping to physical variants.
 
@@ -721,7 +721,7 @@ titles. The modeled inputs have no verified mapping to physical variants.
 In emulation menu 800 creates a `.d75` under
 `KENWOOD/TH-D75/SETTINGS/DATA/` on the virtual FAT16 card. The file has
 a 256-byte header and `0x50000` bytes of settings, 327,936 bytes in all.
-The [round-trip tests](../emulator/thd75-emu/src/card/config.rs) check
+The [round-trip tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/card/config.rs) check
 these file offsets, including the header, on stock V1.03.
 
 | Offset | Observed value |
@@ -736,7 +736,7 @@ these file offsets, including the header, on stock V1.03.
 | `0x101C0` | Start of channel 012 name |
 | `0x2A100` | First imported repeater record. Name and subname at +0 and +16, callsign and gateway at +32 and +40, frequency and offset in Hz at +48 and +52 |
 
-After [menu 812](../emulator/README.md#import-a-repeater-list) imported
+After [menu 812](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/README.md#import-a-repeater-list) imported
 a synthetic list on input 8, both DR selections used the same repeater.
 The observed layout fits three 80-byte entries per 256-byte page.
 For zero-based index `n` in the retained rows, the record starts at
@@ -746,7 +746,7 @@ matched the rows marked `TH-D74A` in source order. A separate four-row
 fixture distinguished the three flags on all 16 inputs. Both startup
 paths produced identical exports for each input.
 
-The [single-entry test](../emulator/thd75-emu/src/card/files/tests.rs) found
+The [single-entry test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/card/files/tests.rs) found
 that menu 800 exported `FF FF` at +78 and +79 of the first entry where
 the original NOR page held `01 00`. The rest of the page matched.
 Menu 810 on a second virtual radio preserved the exported page, and its
@@ -761,7 +761,7 @@ with the destination card. These observations
 cover exchanges between emulated V1.03 instances. A hardware sample is
 still needed to verify compatibility with physical radios.
 
-The [disposable check](../emulator/thd75-emu/src/card/config.rs) compares
+The [disposable check](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/card/config.rs) compares
 the header and payload separately after restoring, restarting and exporting
 again. In virtual tests a change at file offset `0xFF` survived the import
 check and was normalized on export. Setting byte `0x81` to `FF` caused
@@ -769,13 +769,13 @@ the guest to reject the file. The regular memory directory starts at
 file offset `0x2100`. Each of its 1,000 four-byte records starts with
 `FF` for an empty slot. The count excludes the separate priority channel.
 
-For a fresh virtual radio on each [startup input](../emulator/SURVEY.md#startup-inputs),
+For a fresh virtual radio on each [startup input](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/SURVEY.md#startup-inputs),
 `tune:145500 store:012` followed by menu 800 produced 11 distinct files.
 In input order 0–15 the characters at `0x81` were `95A99697204030B1`,
-matching the [factory selector table](../emulator/thd75-emu/src/startup.rs).
+matching the [factory selector table](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/startup.rs).
 Files with the same character were byte-identical in this test.
 
-The [cross-input tests](../emulator/thd75-emu/src/card/config/backup/tests.rs)
+The [cross-input tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/card/config/backup/tests.rs)
 show why the marker is only a hint. Menu 810 on input 2 accepted an
 input-0 export. The next export changed only `0x81` from ASCII `9` to `A`.
 Input 0 declined that re-export with dialog 21 ("Please use MCP-D75.").
@@ -783,7 +783,7 @@ Input 8 declined the original with dialog 19 ("This file is invalid.").
 Both followed dialog 17 with no settings NOR writes. The emulator does
 not rewrite the marker. These tests establish no physical model mapping.
 
-The [backup inspector](../emulator/thd75-emu/src/card/config/backup.rs)
+The [backup inspector](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/card/config/backup.rs)
 reads the following file ranges for regular memories. For a channel
 number `n` from 0 to 999, division rounds down. The offsets include
 the 256-byte file header.
@@ -798,18 +798,18 @@ the 256-byte file header.
 
 The name and message readers stop at the first zero or the end of the
 field. The 16 bytes left over after six records on each settings page
-are outside a channel copy. The [merge tests](../emulator/thd75-emu/src/card/config/backup/tests.rs)
+are outside a channel copy. The [merge tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/card/config/backup/tests.rs)
 check the page boundary between 005 and 006, the final slot and an
 actual virtual menu 810 restore followed by a byte-identical re-export.
 The merged copy retains the base header and all unselected fields.
 
-The [virtual card tests](../emulator/thd75-emu/src/card/files/tests.rs)
+The [virtual card tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/card/files/tests.rs)
 also copy a backup under its guest-created long name onto another
 virtual card. After a menu 820 remount, menu 810 found the file and
 restored a channel that the restarted guest could recall. A short
 alias alone did not produce a visible entry in the earlier restore test.
 
-The [paired PF1 test](../emulator/thd75-emu/src/card/config/preview.rs)
+The [paired PF1 test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/card/config/preview.rs)
 changes just the front PF1 assignment in each disposable guest's menu
 800 output and restores via menu 810. Both settings and cards matched
 before the key press. After one front PF1 tap, only the decoder-patched
@@ -852,7 +852,7 @@ and App (task 16). The remaining seven table pointers are null at both stops.
 | 9 (allocation pools) | 30 | 29 | 30 |
 | 12 | 91 | 89 | 90 |
 
-At App entry, the [Rust emulator](../emulator/thd75-emu/src/startup.rs)
+At App entry, the [Rust emulator](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/startup.rs)
 checks each registered task's ID and callback against its descriptor and
 verifies the counts for all seven populated tables.
 
@@ -860,7 +860,7 @@ verifies the counts for all seven populated tables.
 
 On a configured V1.03 boot, ARM task 15 copies the 1 MiB DSP image from
 NOR address `0x60E00000` in three parts. The
-[emulator](../emulator/thd75-emu/src/devices.rs) compares every byte at
+[emulator](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/devices.rs) compares every byte at
 `0xC00BCE90` before shared memory is reused. The file offsets below
 exclude the end offset.
 
@@ -871,20 +871,23 @@ exclude the end offset.
 | `[0x60000, 0x100000)` | `0xC2000000` | 640 KiB |
 
 The middle copy overwrites the Boot Program's former translation table at
-`0x80010000`. Check that table before DSP loading. The emulator lets the
-ARM's startup timer expire or supplies a [simulated reply](../emulator/thd75-emu/src/peer.rs).
-In reply mode the emulator
-acknowledges ARM messages through IRQ 29 and completes the
-[outbound UART DMA channels](../emulator/thd75-emu/src/serial.rs)
+`0x80010000`. Check that table before DSP loading. Ordinary sessions
+[run the DSP alongside the ARM](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#run-the-dsp-in-a-radio-session).
+Use `--timeout` to let the startup timer expire or `--reply` for a
+[simulated peer](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer.rs). In reply mode the
+emulator acknowledges ARM messages through IRQ 29 and completes the
+[outbound UART DMA channels](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/serial.rs)
 through IRQ 11. A synthetic group 0 command `0x90` carries one status byte
 through IRQ 30. At tick 110, the modeled receiver startup
 differs between menu 700 enabled alongside both receivers (mask `0x3800`,
 task 15 state 4) and WFM replacing band B (mask `0x2800`, state 7).
-The receiver mask is read at `0xC23E5D22`.
+The receiver mask is read at `0xC23E5D22`. The separate
+[startup handshake](#arm-startup-replay) runs both processors through
+the messages observed on a fresh guest.
 
 ### DSP reset and initialization
 
-The [startup probe](../emulator/DSP.md) records four ARM writes from
+The [startup probe](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md) records four ARM writes from
 task 15. On V1.03 the PCs and values are as follows.
 
 | ARM PC | Register address | Value |
@@ -895,20 +898,20 @@ task 15. On V1.03 the PCs and values are as follows.
 | `0xC00BCD24` | `0x01C10A3C` | `0x103` |
 
 The second write selects the first byte of the L2 copy. Starting there,
-the [reset interpreter](../emulator/thd75-emu/src/dsp/reset/prefix.rs)
+the [reset interpreter](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/prefix.rs)
 follows the stock path to the first compact packet at `0x11820B40`.
 Register A4 holds `0xC20388C0`, corresponding to file offset `0x988C0`.
-The [record parser](../emulator/thd75-emu/src/dsp/reset.rs) reads
+The [record parser](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset.rs) reads
 little-endian 32-bit counts and destinations followed by the payload.
 Each record ends on an 8-byte boundary. The count at `0x99630` is zero.
 Of the 84 records, 82 target L2 and two target shared RAM at
-`0x8000B488` and `0x8000B4A0`. The [instruction trace](../emulator/thd75-emu/src/dsp/reset/engine.rs)
+`0x8000B488` and `0x8000B4A0`. The [instruction trace](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine.rs)
 reaches the copy routine at `0x11824AC0` 84 times. At `0x118220C0`
 the entire sequence of 2,503 payload byte writes agrees with the
 parser, including the software-pipelined doubleword transfers.
 
 The following addresses come from interpreting V1.03 with private DSP
-memory and modeled [control registers](../emulator/thd75-emu/src/dsp/reset/engine/control.rs).
+memory and modeled [control registers](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/control.rs).
 They describe the DSP side only. ARM and DSP task numbers are independent.
 
 | DSP address | Observation |
@@ -924,7 +927,7 @@ They describe the DSP side only. ARM and DSP task numbers are independent.
 | `0x11828A94` | After the restore and trampoline, the branch through B2 selects the task entry. |
 | `0x11821CC0` | The first three tasks enter with A4 pointing to a mailbox, B4 pointing into their stack and A6 equal to `0xFFFFFFFF`. |
 
-The [task builder checks](../emulator/thd75-emu/src/dsp/reset/engine/tasks.rs)
+The [task builder checks](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/tasks.rs)
 read each record's priority at `+0x08`, saved SP at `+0x10`, stack size
 at `+0x1C`, stack base at `+0x20`, entry at `+0x28` and queue address
 at `+0x40`. Six stacks contain 1,024 bytes each and one contains 6,144.
@@ -932,20 +935,25 @@ The initial SP sits 72 bytes below the end of its stack. The word at
 `SP + 60` agrees with the record's entry, including the first entry in
 DDR at `0xC2035AE0`.
 
-The [scheduler trace](../emulator/thd75-emu/src/dsp/reset/engine/schedule.rs)
+The [scheduler trace](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/schedule.rs)
 uses zero-based task indices. At each entry B15 is 64 bytes above the
-original saved SP. When the next task starts, the previous task has
-state 2 at record offset `+0x14` and a stack-resident wait node at
+original saved SP. A task blocked on a mailbox has state 2 at record
+offset `+0x14` and a stack-resident wait node at
 the address in `+0x18`. The node links to the queue at mailbox
 `+0x38`. Its owner is the suspended task. The new saved frame has
-resume address `0x11822A48` at offsets `+4` and `+48`.
+resume address `0x11822A48` at offsets `+4` and `+48`. Tasks 0 and 5
+return through `0x11823D00`, leave the ready queues and enter state 3.
+The table lists the first entry of each task and its eventual wait or exit.
 
 | Task | Priority | Ready mask | Entry | Wait mailbox | Suspended SP |
 | --- | --- | --- | --- | --- | --- |
 | 2 | 4 | `0x1F` | `0x1180F420` | `0x1183A200` | `0x11838168` |
 | 4 | 3 | `0x0F` | `0x11825540` | `0x1183A2B0` | `0x11838988` |
 | 1 | 2 | `0x07` | `0x11825840` | `0x1183A258` | `0x11837D70` |
-| 0 | 1 | `0x03` | `0xC2035AE0` | Still running | — |
+| 0 | 1 | `0x03` | `0xC2035AE0` | Exits after device setup | None |
+| 3 | 1 | `0x03` | `0x11826BA0` | `0x1183A308` | `0x11838588` |
+| 5 | 1 | `0x03` | `0x11828220` | Exits | None |
+| 6 | 0 | `0x01` | `0x11828CE0` | Idle | None |
 
 Task 0 reaches `0x80002000` through `0xC2037480`. The first setup
 routine at `0x800030C0` writes eight 20-byte records at `0x80009800`,
@@ -954,8 +962,8 @@ bit 7 at `0x80000000`, `0x80000080` and `0x11829C60`. The next routine
 at `0x800034A0` copies 40 bytes from selected fields based at
 `0x80000100` to corresponding offsets from `0x11829CE0`. It also
 rewrites the halfword at `0x11829D00` with mask `0x38C0`. The
-[mailbox setup](../emulator/thd75-emu/src/dsp/reset/engine/mailbox.rs)
-ends at `0x80002060`. The next [configuration routines](../emulator/thd75-emu/src/dsp/reset/engine/config.rs)
+[mailbox setup](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/mailbox.rs)
+ends at `0x80002060`. The next [configuration routines](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/config.rs)
 write 2,018 bytes plus 32 stack bytes. These totals count repeated
 writes. In particular, the compact STNDW `0x0874` at `0x80002BE0`
 uses an unscaled offset of eight bytes from A4. Patterned inputs and
@@ -975,14 +983,14 @@ sentinels on both sides of the destination distinguish this from a
 | `0x1180F920` | Writes the callback and 16 payload bytes to `0x80009800`. The write index and count advance to one. The read index stays zero. |
 | `0x1180F46C` | Task 2 waits again. Task 0 resumes and returns from shared startup to `0xC2035AEC`. |
 
-The [post checks](../emulator/thd75-emu/src/dsp/reset/engine/post.rs)
+The [post checks](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/post.rs)
 follow both copies and the restored registers. The 20-byte ring row
 holds a callback pointer in its first word. Only a later dispatch
 replaces that pointer with a header in the separate ARM-facing mailbox.
 
 #### DSP resource checks
 
-The [resource checks](../emulator/thd75-emu/src/dsp/reset/engine/resources.rs)
+The [resource checks](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/resources.rs)
 read two further regions copied by the ARM. The inputs have different
 provenance.
 
@@ -996,7 +1004,7 @@ provenance.
   in place of the count.
 - The ARM routine at `0xC006D024` copies 192 KiB from NOR
   `0x60700000` to `0xC3B00000`. No V1.03 updater section covers
-  this source. The [emulator](../emulator/thd75-emu/src/startup.rs)
+  this source. The [emulator](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/startup.rs)
   models erased flash. At `0x1181C860` the DSP compares the last
   16 bytes at `0xC3B2FFF0` with the AMBE identity at `0x1183D418`.
   The erased data fails that check. The DSP writes `0x01` at
@@ -1006,13 +1014,31 @@ provenance.
   at `0xC3B2FFE0` matches the 16 bytes at `0x1183D428`. The DSP sets
   bit 7 at `0x1181CA04` and enters `0x11828340` with source
   `0xC3B00000`, destination `0xC2000000` and length `0x28000`.
-  The test ends before the first byte of the copy. The physical
-  resource and its behavior remain unverified.
+  An [isolated caller test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/resources/copy.rs)
+  supplies deterministic bytes for that transfer. The guest loop at
+  `0x1182834C` reads and writes each byte once. The test checks the
+  addresses and data without retaining any of the synthetic bytes.
+- Both paths reach `0x1181E5C0` and fill 15 pointers starting at
+  `0x1183EBBC`. With the matching footer, slot `i` points to
+  `0xC2000000 + 64*i`. With erased data, the same slots select
+  routines in `0xC2038540..0xC20388A0` (inclusive). Three indirect
+  branches from the DDR worker use slots 2, 12 and 5. The test
+  follows each branch up to its target without executing it.
+  Both callers prepare the same type 6 post with argument 2.
+- The destination `[0xC2000000, 0xC2028000)` corresponds to
+  `DATA_00E0[0x60000..0x88000]` in task 15's third copy. All 160 KiB
+  are zero in V1.03. The [running guest test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/tests/dsp/live.rs)
+  checks those zeros at Home alongside the 192 KiB of modeled `FF`
+  bytes in NOR and the ARM copy at `0xC3B00000`. The physical NOR
+  contents and the behavior of a matching TH-D75 resource remain unknown.
+  A user-supplied experimental TH-D74 payload reaches the MIN2 packet in
+  an isolated probe, but the TH-D74 donor is incompatible with the TH-D75
+  worker, so the real worker remains unproven.
 
 #### DDR callback dispatch
 
 After the resource checks return to task 0 at `0xC2035AF4`, the
-[startup trace](../emulator/thd75-emu/src/dsp/reset/engine/ddr.rs)
+[startup trace](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/ddr.rs)
 continues through `0xC20372C0` to `0x80008BC0`. Two 32-byte posts
 to `0x1183A258` wake task 1 in turn. Both carry argument 2. The
 second post reuses the stack record at `0x11836624` and changes
@@ -1023,29 +1049,117 @@ only the first word. The receiver copies all 32 bytes each time.
 | 6 | `0x118394E0` | Store the table address `0xC2039FD0` at `0xC2035058`, wait again and resume the sender. |
 | 0 | `0x11839508` | Load slot zero through the installed pointer and branch through A3 at `0xC20384B8`. |
 
-On stock V1.03 the uninterrupted trace stops at `0xC2037EA0`, before
-the first callback instruction. Changing slot zero in a test changes
-the destination. The interpreter permits one aligned word at
-`0xC2035058` to be written in DDR. It omits asynchronous interrupts
-and cache timing from this trace.
+On stock V1.03 slot zero selects `0xC2037EA0`. The
+[worker](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/ddr/worker.rs)
+clears two halfwords at `0xC2030000` and executes six pipelined loops
+that clear another 20,096 bytes. The [loop checks](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/ddr/clear.rs)
+verify every address and byte. The callback makes six indirect calls
+through three return stubs and returns at `0x118258BC`. Task 1 waits
+again and task 0 resumes at `0xC20372C8`.
+
+Task 0 writes fields at `0x8000E0B0` and resumes at `0xC2035AF8`.
+An alternate slot zero stops the trace at its target before execution.
+
+#### DSP startup tables and filters
+
+The [first builder](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/ddr/first.rs)
+at `0xC2036BA0` executes four trigonometric calls per row, including
+the multiply at `0x118217C4`. It returns to `0xC2035B00`. The
+[second builder](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/ddr/second.rs)
+at `0xC2036420` constructs a window on the stack and writes the
+cosine rows. It returns to `0xC2035B04` with B15 at `0x11836650`.
+
+| Base | V1.03 contents | Dimension |
+| --- | --- | --- |
+| `0x1182A7E8` | Windowed cosine coefficients | 18 × 40 binary32 values |
+| `0x1182B370` | Cosine | 512 signed Q15 values |
+| `0x1182B770` | Fine cosine | 512 signed Q15 values |
+| `0x1182BB70` | Sine | 512 signed Q15 values |
+| `0x1182BF70` | Fine sine | 512 signed Q15 values |
+
+The full and fine angle increments approximate 2π/512 and 2π/262144
+respectively. `dsp-info` reports hashes over the four contiguous
+Q15 arrays in address order and over the cosine coefficients separately.
+The [interpreter](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/pipeline.rs)
+overlaps the observed loop stages, applies masked setup once and retires
+delayed register writes. Reciprocal estimates are approximate.
+The model omits floating-point exception flags.
+
+[Filter initialization](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/audio.rs)
+at `0xC2035060` sets the descriptor at `0x11833684` to a block of
+8 samples and 80 taps. Reset later clears 87 history words. Two loops
+clear `0xC3D30000..0xC3D3BB80` and `0xC3D20000..0xC3D2FA00` (end
+exclusive). The emulator records each zero write and rejects reads
+from these external ranges. Each [channel](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/middle/worker.rs)
+sends a 32-byte type 3 request through the same mailbox. Task 1
+dispatches through slot 3 to `0xC20383C0`.
+
+#### DSP device startup
+
+At `0xC2035BA8` task 0 starts a [pin configuration sequence](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/pins.rs).
+The initial values below come from the emulated V1.03 ARM guest.
+The section-only trace uses these defaults. The handshake and stream
+probes read the three registers from their own guests. DSP writes
+stay in the private snapshot.
+
+| Register | Address | Before DSP setup | After DSP setup |
+| --- | --- | --- | --- |
+| PINMUX10 | `0x01C14128` | `0x11441118` | `0x11441448` |
+| DIR01 | `0x01E26010` | `0x7BFFF7D6` | `0x1BFFF7D6` |
+| OUT_DATA01 | `0x01E26014` | `0x00000001` | `0x00000001` |
+
+The guest configures bits 29 and 30 as outputs and writes one-bit masks
+to `0x01E2601C` to clear bits 29, 30, 3, 5, 29 and 30 in order. The
+mode test at `0xC2035C34` selects the stock buffer setup. Task 0 clears
+1,920 bytes across the two RX and two TX banks, builds the pointer
+table and calls `0x11826900` through `0xC2037430` to clear 960 bytes
+across ten lanes.
+
+After 16 EDMA and McASP reset writes, the [registration routine](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/registration.rs)
+at `0x11822380` calls `0x1181F720` to configure McASP. It calls
+`0x11816E60` twice, with return addresses `0x118223D0` and `0x1182242A`.
+Both calls pass the completion callback on the stack and store
+`0x118283A0` at `0x1182C670`. The second pass reads back the first
+pass's channel grants and parameter fields. The [McASP release](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/registration/mcasp.rs)
+at `0xC20356C0` brings transmit and receive controls at `0x01D000A0`
+and `0x01D00060` to `0x1F00` and `0x1F`. The model assumes written
+control bits are visible on the next read.
+
+The [GPIO trace](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/tail.rs)
+reconstructs 20 words from writes to `0x01E26040` and `0x01E26044`.
+With bit 15 low, each rising edge on bit 13 samples bit 10, most
+significant bit first. Each word takes 103 writes and must match
+the argument to `0x118234C0`. The guest calls `0x118242A0` with
+230,000 and 2,300 iterations. The interpreter verifies the delay loop
+instructions, accounts for repeated iterations separately and executes
+the final iteration of each call. External devices and clock timing
+remain unverified.
 
 #### INT8 completion experiment
 
-The [interrupt probe](../emulator/thd75-emu/src/dsp/reset/engine/interrupt.rs)
-starts from a copy of the state at `0xC2035AF4`. The original type 0
-message is already in the outgoing ring. The probe supplies entry
-addresses for the countdown setup at `0xC2035B04`, the output pointers
-at `0xC2035D24` and the task epilogue at `0xC2035E50`. It executes
-the [registration instructions](../emulator/thd75-emu/src/dsp/reset/engine/registration.rs)
-that pass the callback through the stack and store it at `0x1182C670`.
-It skips the intervening worker and hardware setup, assuming the
-skipped instructions preserve B17.
+The [interrupt probe](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt.rs)
+starts at the first IDLE instruction in task 6, with one type 0 message
+in the outgoing ring. Only priority 0 remains ready. The [idle callback](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/idle.rs)
+checks the flag at `0x8000A7D0` before reaching `0x80008D10` with
+B15 at `0x11839238`. A scheduled interrupt wakes the waiting DSP.
+IRP points to the following packet, `0x80008D14`, as described in
+[TI SPRUFE8B, p. 648](https://www.ti.com/lit/ug/sprufe8b/sprufe8b.pdf#page=648).
 
-The probe supplies one EDMA completion at a time just before the task
-exit routine at `0x11823D00`. It leaves the task paused between events.
-The following steps run in firmware.
+The [EDMA model](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/registration/dma.rs)
+checks the guest's writes to six parameter sets. Channel 0 reads
+`0x01D02000` with ACNT 4, BCNT 3 and CCNT 48. Channel 1 drains
+two words per row. The [transfer model](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/registration/dma/stream.rs)
+supplies 48 paired peripheral requests per frame. Both channels
+reload before INT8. Only RX requests the interrupt.
 
-1. With event 8 routed to INT8, the [vector](../emulator/thd75-emu/src/dsp/reset/engine/interrupt/vector.rs)
+| Frame | RX filled | RX set / new LINK | TX drained | TX set / new LINK |
+| --- | --- | --- | --- | --- |
+| Odd | `0x1182C978` | 32 / `0x4420` | `0x1182C678` | 34 / `0x4460` |
+| Even | `0x1182CBB8` | 33 / `0x4400` | `0x1182C7F8` | 35 / `0x4440` |
+
+The firmware executes these steps on the supplied frames.
+
+1. With event 8 routed to INT8, the [vector](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/vector.rs)
    at `0x1183E900` leads to `0x11827860`. The handler reads bit 0
    at `0x01C02268` (IPR), acknowledges it at `0x01C02270` (ICR)
    and calls `0x118283A0` through the registered pointer.
@@ -1056,9 +1170,8 @@ The following steps run in firmware.
    gate at `0x11834565`. A test that changes the initial count to
    three reaches the same path on the third event.
 3. A type 0 post queues `0x80005B20`. The halfword at `0x01C04014`
-   (LINK) selects the [input buffer](../emulator/thd75-emu/src/dsp/reset/engine/interrupt/buffers.rs).
-   Values `0x4400` and `0x4440` select `0x1182CBB8` and `0x1182C978`
-   respectively. For each of 24 rows, the six successive input words
+   (LINK) selects the [input buffer](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/buffers.rs).
+   Link `0x4440` belongs to channel 1. For each of 24 rows, six input words
    go to lanes 0, 2, 4, 1, 3 and 5. Each lane holds 24 words, starting
    at `0x1182CDF8` with a stride of 96 bytes.
 4. Execution reaches the service call at `0x11814C18`. It queues a
@@ -1066,13 +1179,39 @@ The following steps run in firmware.
    `0x11814C1C`, mailbox `0x1183A200` holds two 24-byte messages
    in nodes `0x11839280` and `0x118392A0`. Task 2 is ready but
    scheduling remains locked. The first ring entry is still pending.
+5. Four [audio calls](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/samples.rs)
+   at `0x11814D10..0x11814D28` target `0x11807640`, `0x118279A0`,
+   `0x118287C0` and `0x11808220`. They run the input and filter
+   reset path, process both channels, mix and convert the output.
+   The last call posts a type 0 notification with builder `0x80006820`
+   in node `0x118392C0`. The [output routine](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/output.rs)
+   at `0x11818E80` interleaves lanes 6, 8, 7 and 9 as 24 rows of four
+   words into `0x1182C678` or `0x1182C7F8` and returns to `0x11814D4C`.
+6. At interrupt exit the [scheduler](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/resume.rs)
+   switches to task 2. The first receive appends builder `0x80005B20`.
+   The second requests service of the oldest entry, `0x800055E0`.
+   The receiver publishes that packet and pulses CHIPSIG bit 2.
+   The third receive appends the audio notification. The ring has
+   two entries pending, with write index 3 and read index 1.
+   Task 2 blocks again. The scheduler restores task 6 and returns
+   through IRP to `0x80008D14`. The second idle callback at
+   `0x11825EC0` runs before task 6 reaches IDLE again. Tests check
+   the restored registers, task queues, locks and all three mailbox
+   copies.
 
-This experiment ends before publication. It supplies the pending bit
-and link register without simulating DMA transfers or their timing.
+The [stream probe](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#follow-the-next-twelve-frames)
+continues for twelve frames without delivering the packet to the ARM.
+Each input word is `(position << 8) | frame`, with one-based position
+and frame numbers. The countdown stays open. Each service call
+advances the word at `0x11829D28` and the halfword at `0x800097D2`.
+The audio calls reuse filter state and the last call no longer posts a
+notification. The DSP refills the just-drained TX bank. EDMA first
+drains the output of frame six on frame eight. The first packet,
+the ready flag and the two queued ring entries stay unchanged.
 
 #### Isolated publication
 
-The [service probe](../emulator/thd75-emu/src/dsp/reset/engine/service.rs)
+The [service probe](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/service.rs)
 uses a fresh copy of the state at `0xC2035AF4`, with scheduling unlocked.
 It sets the PC to `0x11814C18` with the existing queue, memory and
 registers. The call reaches `0x80004640` through `0x11829940` and
@@ -1085,12 +1224,80 @@ The pending count returns to zero.
 
 The stock packet begins `80 80 00 01 00` and ends with 15 zero bytes.
 All 20 bytes match the modeled reply. The service leaves `0x80000118`
-at `0x01`. The ARM peer separately supplies `0x80` there. The
-uninterrupted trace has yet to reach the service trigger.
+at `0x01`. In firmware mode the ARM receives that value during the
+interrupt-driven publication. The simulated peer supplies `0x80`
+instead. This isolated call does not deliver a packet to the ARM.
 
 #### ARM startup replay
 
-The [V1.03 replay tests](../emulator/thd75-emu/src/peer/tests/dsp.rs)
+The [handshake diagnostic](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#run-the-startup-handshake)
+boots a disposable ARM guest to the first sleep task. It checks that
+task 15 enables IRQ 30 before releasing the DSP, then reads the three
+DSP segments from the guest, including changes to shared memory after
+the copies. These edits select a different audio path from the
+standalone `dsp-info` trace. The [handoff](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/bridge.rs)
+requires the INT8 path to publish and pulse CHIPSIG. It transfers the
+20-byte packet and the 16 bytes at `0x8000010C`, then delivers IRQ 30.
+
+The [IRQ handler and task 15](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/bridge/ack.rs)
+perform separate acknowledgments. The handler clears CHIPSIG at
+`0xC00BD2DC`. Task 15 copies the message to `0xC23E457C`, returns
+ownership with a word store at `0xC00BD20C` and reads the private
+payload. The ARM writes the original header with just bit 7 cleared.
+
+| DSP builder | Header bytes | ARM store to `0x80000080` | Task 15 payload read | Rows left |
+| --- | --- | --- | --- | ---: |
+| `0x800055E0` | `80 80 00 01` | `0x01008000` | `0xC00D5896` | 2 |
+| `0x80005B20` | `80 90 01 01` | `0x01019000` | `0xC00A2B62` | 1 |
+| `0x80006820` | `81 A0 02 02` | `0x0202A001` | `0xC00D70AE` | 0 |
+
+The [same DSP](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/link.rs)
+receives each store. On the next INT8 the routine at `0x80004640`
+checks the pending count at B14+`0x4C`, the service flag at B14+`0x50`
+and bit 7 of `0x80000080`. With work pending, no post outstanding
+and the mailbox free, it posts type 1 to task 2. Each request releases
+one row. Delaying the clear keeps both rows waiting. The halfword at
+`0x800097D0` is a byte offset into the message log at `0x8000A000`.
+It advances to `0x0D`, `0x1A` and `0x28` as these packets are logged.
+The next halfword counts service intervals since the last log entry.
+
+After 16 modeled input samples, the [ARM command sequence](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/bridge/commands.rs)
+uses six messages at tick 0, two at tick 8 and four at Home, tick 110.
+Task 16 starts the Home batch. Task 15 publishes the other commands.
+Each command follows this path.
+
+1. The ARM reads the service counter at `0x80000148` from PC
+   `0xC006B56A`. It publishes at `0x80000000` and signals CHIPSIG
+   bit 3 at `0xC00BD2CA`. Event 67 selects DSP INT9. Its vector
+   at `0x1183E920` leads to `0x118278E0` and a type 2 post to
+   mailbox `0x1183A200`.
+2. DSP task 2 dispatches through the group table at `0x1183E6F0`
+   and a [command handler](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/link/command.rs).
+   It saves the header at `0x11829C60` and the callback at `0x800098A4`.
+   The DSP returns to IDLE with both busy bits set.
+3. The next INT8 runs the callback from `0x80003000`. Stores at
+   `0x80003078` and `0x8000308C` clear the private and shared busy bits.
+   The DSP pulses CHIPSIG bit 1 at `0x80003090` and `0x80003094`.
+   ARM IRQ 29 clears the signal at `0xC00BD2EC`. The ARM sees counter
+   values 3 through 14 before sending. The last reply leaves 15.
+
+The emulator alternates the processors at these boundaries. Stock takes
+20 paired frames through Home, including the first six before the first
+packet. A three-frame countdown takes 17. These are emulator schedules.
+The physical clock ratio, interrupt latency and concurrent accesses
+remain unmeasured.
+
+In [timing tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/tests/dsp/bridge.rs)
+IRQ 30 still cancels the timeout after 600 timer interrupts. With
+INT8 rerouted there is no publication. The 601st timer interrupt then
+triggers event 9 before any samples. Both paths can yield 127. The
+interrupt acknowledgement, status load and sample count distinguish
+them. A different startup command stops delivery before raising IRQ 30.
+Rerouting INT9 leaves the first outbound command busy with no IRQ 29.
+
+#### ARM resource status
+
+The separate [V1.03 replay tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/tests/dsp.rs)
 present the published packet and the separate AMBE byte to a fresh ARM
 guest with boot input 0. They supply IRQ 30 and the sample transfers.
 From application reset completion through the notification, the ARM
@@ -1121,9 +1328,312 @@ voice status to 1 or 2 takes task 15 into a branch to itself at
 `0xC00D58B0` before timer cancellation. The test stops on the second
 visit. The guest and all settings changes are discarded after each run.
 
+#### DSP audio source selection
+
+On fresh V1.03 settings, Menu 102's USB Out Select byte at settings
+offset `0x1002` selects row 0 of the ARM table at `0xC0191848`. The three
+rows are `01 01 01`, `01 01 04` and `01 01 03`, corresponding to AF, IF
+and Detect. Task 15 loads the first byte at `0xC00BD6DE` during startup.
+Task 16 reads it again at `0xC006B9AC` at tick 110. Both copies reach
+`0x80000421` in the word store at `0xC001D33E`. Changing rows preserves
+this byte. At tick 8, AF sends `[0x8320, 0x8011]` and IF or Detect sends
+`[0x8320]`.
+
+The DSP imports the selector at `0x11829D4D` and `0x118335B5`.
+The [output helper](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/helpers.rs)
+at `0x11817800` runs three 24-tap FIR phases for source 1 with the
+gate open. On the tested startup path both inputs to this helper are
+silent even with nonzero RX words. In a [controlled test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/last.rs),
+one impulse at the eight-sample input in B4 (`0x1183E498`) produces
+91 nonzero TX words. The same impulse at the 24-sample mix in B6
+(`0x1183E438`) produces 25. Both first appear two frames later.
+The test writes these impulses directly to the DSP stack.
+
+Source 6 dispatches through `0x1183E71C` to `0x11817990`,
+which copies 24 samples from `0x118342D8`. The [impulse test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/audio/loopback.rs)
+traces the third word of each six-word RX row through lane 4, a
+32-tap filter and lane 6 to the first word of each four-word TX row.
+
+The [ARM overlay test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#compare-audio-routing-with-an-arm-edit)
+changes only the first table byte to 6. The tagged frames produce
+nonzero output both while the first packet waits and after the full
+exchange. In the latter case the ARM stays at Home and the DSP service
+counter advances from 15 to 27. The first two frames drain buffers
+filled before the tagged input. TX here denotes the serial audio buffer.
+The experiments do not establish a physical audio route or RF transmission.
+
+#### DSP receive gates
+
+The [receive probe](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#trace-the-receive-channels)
+counts audio blocks from Home. Both runs begin at service count 15.
+At +1 the control runs one silent block. The other run uses the same
+input while acknowledging an ARM Monitor command. During the next
+31 tagged blocks only the Monitor run delivers channel statuses to
+the ARM. No timer ticks advance during these blocks.
+
+Each channel call at `0x1180CE00` clears three buffers starting at
+`0x1180D134`. Entering state 3 permits the channel to refill them.
+The capture stage also checks a separate enable byte. The first
+nonzero filtered sample can therefore arrive later than state 3.
+
+| V1.03 observation | A | B |
+| --- | --- | --- |
+| State byte and first block in state 3 | `0x11834570`, +22 | `0x11834574`, +20 |
+| Capture enable | `0x1182D1F6` | `0x1182D1F7` |
+| Filtered buffer (24 floats) and first nonzero block | `0x1182D3C8`, +28 | `0x1182D428`, +20 |
+| Mix buffer (8 floats) | `0x1182D388` | `0x1182D3A8` |
+| Skip late mix clear | `0x11829DA5` | `0x11829DA6` |
+| ARM level word → DSP copy | `0x80000D30` → `0x1182A228` | `0x80001130` → `0x1182A3A0` |
+
+At tick 110 Monitor (scan code `04`) makes task 15 set
+`0x80000479` and publish `81 08 0C 00`. DSP task 2 calls
+`0x80004AC0`, which copies the four bytes at `0x80000478` to
+`0x11829DA4`. The audio interrupt invokes `0x80005520` before
+ARM IRQ 29. The A branch at `0x118082D2` now skips the clear at
+`0x118082E8`. B still clears at `0x11808380`. The report counts
+nonzero mix samples at frame end, after these decisions.
+
+The [status builder](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/link/status.rs)
+at `0x80005B60` queues B's status at +20. At +21 the DSP publishes
+`80 92 03 02 01 03` followed by 14 zero bytes at `0x80000080`.
+A's status joins the queue at +22. Without an ARM read, B still
+owns the mailbox at +32 and the ring counters at `0x1183EB64`
+read `[5, 4, 1, 0]`. In the Monitor run, IRQ 30 lets task 15 read
+B at +21 and A at +23. The task clears the shared busy bit and reads
+the private channel byte at `0xC00D6F0A`. Both cursors reach 5.
+
+**Receiver commands.** After +32, the [ARM continuation](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/bridge/receiver.rs)
+supplies a synthetic 144 MHz carrier at level 128. Sequence 13
+(`81 08 0D 00`) is already pending when the next ADC completion
+changes A's level word from `0x00008000` to `0x00018000`. B remains
+at `0x0000007F`. The probe lets the ARM finish sampling before the DSP
+services this command. The [command handler](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/link/command.rs)
+checks seven changed settings words at handoff. Sequences 14 through
+29 change only the header. Sequence 19 carries one zero byte. Each
+DSP INT9 and following audio interrupt result in an ARM IRQ 29.
+
+**Retuning.** At +49 the channel state words are `0x000A0401` and
+`0x010A0401`. Both reach state 3 at +63, restart the countdown at
++64 and return to state 3 at +88. The reset mask `0x01FF0000` clears
+the filter histories while retaining the coefficients. At each
+transition task 2 receives two status posts in one wakeup. The DSP
+publishes A then B on separate audio interrupts. The ring at
+`0x80009800` wraps after eight 20-byte slots. Sequence 8 uses slot 0
+and retains its sequence number in the mailbox.
+
+| After ARM acknowledgment | Sequence | Band | Ring counters at `0x1183EB64` |
+| --- | ---: | --- | --- |
+| +64 | 5 | A | `[7, 6, 1, 0]` |
+| +65 | 6 | B | `[7, 7, 0, 0]` |
+| +89 | 7 | A | `[1, 0, 1, 0]` |
+| +90 | 8 | B | `[1, 1, 0, 0]` |
+
+At +90 the two shared banks agree, the service counter is 105 and
+the log cursor is `0x01E5`. The ARM has handled 30 command replies
+and nine DSP messages since startup.
+
+**Impulse response.** The ARM pauses after +90. The DSP runs twice
+from that state, first with zeros and then with a single impulse.
+A's byte at `0x1182A22A` opens the branch at `0x11806508` to the
+Q15 converter at `0x11824200`. After retuning the polarity byte at
+`0x1182D5AE` is 1. An impulse of `0x20000000` in zero-based RX word
+42 at +91 produces seven zeros, −8191 and sixteen ones at `0x1183E3D8`.
+
+The [filter wrapper](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/middle/fir.rs)
+at `0x11824160` retains 32 halfwords at `0x1182E530` and appends
+24 new ones. The descriptor at `0x1182D60C` selects 17 coefficients
+at `0x1183D1D8`. The symmetric FIR at `0x1181BEE0` pairs 16 samples
+from each side of the centre, adds each pair in 16 bits and computes
+four outputs per group. The guest adds `0x4000` before shifting right
+by 15. The loop at `0x1180652E` takes indices 2, 5, …, 23 from
+`0x1183E408` and stores eight halfwords at `0x1183E438`.
+
+**Alignment assumption.** The two reverse `LDDW` addresses at
+`0x1181BF2C` and `0x1181BF38` are four bytes past a doubleword
+boundary. The centre `LDW` at `0x1181BF66` points two bytes past
+a word boundary. [TI's instruction reference](https://www.ti.com/lit/ug/sprufe8b/sprufe8b.pdf#page=285)
+requires alignment. The emulator treats these three sites specially,
+reading the containing aligned unit and preserving the pointer's low bits.
+The [scalar tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/middle/fir/tests.rs)
+check the result against the [symmetric filter calculation](https://www.ti.com/lit/ug/sprueb8b/sprueb8b.pdf#page=76).
+Hardware behavior at those addresses is unverified.
+
+In the tested mode, byte `0x1182E030` is zero and B11 is 255.
+The [second filter](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/middle/fir/short.rs)
+at `0x11827560` takes descriptor `0x1182D634`. The helper at
+`0x118266C0` keeps five samples at `0x1182E740` and appends the
+eight decimated samples. The kernel at `0x1181CF60` applies six
+coefficients from `0x1183D468` in two groups of four outputs.
+It reuses `0x1183E3D8` for the eight new halfwords.
+
+The [two paths](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/middle/voice.rs)
+use separate inputs. Both call `0x11828360` to convert signed Q15
+to floats, then use the [biquad routine](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/middle/biquad.rs)
+at `0x118221C0`.
+
+| Path | Samples | Processing |
+| --- | --- | --- |
+| Four samples | The conditional loop at `0x11806608` selects indices 1, 3, 5 and 7 of the six-tap output. | Descriptor `0x1182D644` selects five sections. The guest applies gain after filtering. |
+| Band A audio | The eight halfwords at `0x1183E438` from the first decimator. | The guest applies gain and clamps both signs to the magnitude encoded by `0x3D813856`. Descriptor `0x1182D618` selects four sections, then `0x1182D624` selects an 80-tap FIR. |
+
+The loop at `0x118068DA` scales the audio result into `0x1182D388`.
+The final mixer and interleaver refill the drained TX bank. EDMA
+reads that bank two blocks later. Across +91 through +122, stock
+source 1 differs from silence in 558 words, all in column 0. The
+first difference appears at +99, row 16. The [tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/middle/voice/tests.rs)
+use identity filters to isolate sample selection, gain and clipping.
+
+**Closing and reopening.** The paired run continues from +90 while
+the impulse tests use separate DSP copies. The [ARM receiver](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/bridge/receiver.rs)
+removes and restores the modeled carrier. Each transition publishes
+`0x8108` before the ADC updates the squelch byte at `0x80000D32`.
+The probe delivers INT9 after that update and checks both processors'
+shared banks after the following audio interrupt and ARM IRQ 29.
+
+| Transition | Sequence | ADC count at publication → next sample | A level word at publication → next sample | Gate at `0x80000479` |
+| --- | ---: | --- | --- | ---: |
+| Loss | 30 | 8 → 9 | `0x0001007F` → `0x0000007F` | 0 |
+| Return | 31 | 4 → 5 | `0x00008000` → `0x00018000` | 1 |
+
+Each ADC count starts at the corresponding signal change. The
+emulator holds ARM timer ticks at 110 during these comparisons.
+The original and reopened [impulse tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#check-carrier-loss-and-return)
+give identical serial words. With the carrier absent, the channel
+skips Q15 conversion, the mix buffer is silent and all TX words are zero.
+
+**Continuous receive.** The [stepped receiver](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#step-the-dsp-receiver)
+starts at +90, with the ARM still at tick 110. Each 24-row serial block
+takes 0.5 ms at 48 kHz. The first full 20-block timer interval ends at
++110. The [timer model](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/devices.rs) reads
+TIMER2 counter `0x01F0C010`, period `0x01F0C018` and compare 2
+`0x01F0C068`. Compare 0 advances by 928,000 counts per tick. The
+period is 9,280,000 counts. After tuning, the guest advances compare 2
+by 464,000 counts, so one ADC completion occurs every ten blocks.
+During tuning and scanning, the guest can request shorter intervals.
+The phase relative to the physical serial clock remains unmeasured.
+
+The [bridge](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/bridge/commands/continuous.rs)
+delivers a pending command to INT9 on its publication block. INT8
+runs its callback and the ARM handles IRQ 29 before the next ADC
+completion. Carrier loss at +91 starts the squelch delay. The impulse
+at +151 enters while the gate is still open. Command 30 closes the gate
+at +170 and the squelch byte changes at +180. Restoring the carrier at
++181 opens the gate at +220 and updates squelch at +230. From +90
+through +270 the service counters at `0x80000148` and `0x11829D28`
+advance from 105 to 285. The ARM advances from tick 110 to 119.
+
+The band A mix buffer is zero when the gate closes. EDMA still
+drains the banks last refilled at +168 and +169. Their 192 words
+include 48 nonzero words. Later refills add 261 more before silence.
+The first difference from the always-open control is at +172, row 17,
+column 0. A second impulse at +239 matches the control for 32 blocks.
+Only the control uses a separate DSP copy.
+
+The [history test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/bridge/commands/continuous/tests.rs)
+restarts the same experiment for each row and clears the indicated
+arrays just before +170. All four runs drain the same two queued banks
+byte for byte. The last nonzero word in each case is in column 0.
+
+| Histories cleared, cumulative | Nonzero TX words from +170 through +190 | Last block and row |
+| --- | ---: | --- |
+| None | 309 | +183 row 4 |
+| Mixer FIR, 87 words at `0x11834030` | 108 | +174 row 14 |
+| Also the three-phase interpolator, 31 words at `0x11833B78` | 48 | +171 row 23 |
+| Also the 32-tap FIR, 55 words at `0x11834400` | 48 | +171 row 23 |
+
+The normal receiver preserves all three histories. These counts
+describe serial data under the first FIR alignment assumption.
+The analog audio route remains unverified.
+
+### DSP in a running session
+
+In [firmware mode](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#run-the-dsp-in-a-radio-session),
+the ARM and C674x continue from the same startup exchange. The
+[scheduler](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/live.rs) services twenty
+audio blocks per ARM timer tick and follows TIMER2 compare 2 for
+receiver sampling. A timed block transfers 24 rows of six input and
+four output words. It delivers at most one pending ARM command on
+INT9 before INT8. A burst spans consecutive blocks.
+
+The TH-D75 service manual (RA096 Rev.001, sheets 2-12 and 2-15)
+shows X2002 supplying 12.288 MHz to the DSP on AHCLKX. At
+`0x1181F720`, [V1.03 configures McASP](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/registration/mcasp.rs)
+with `AHCLKXCTL=0`, `ACLKXCTL=0xA3`, `AFSXCTL=0x112` and
+`XFMT=0x80F0`. A divider of four and two 32-bit slots give
+12,288,000 ÷ 4 ÷ 2 ÷ 32 = 48,000 rows per second. There are three
+input and two output serializers in parallel. The 10.8 kHz third IF
+on B (manual pages 1-8 and 1-9) produces an 800 Hz CW beat in
+[the guest](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/tests/dsp/live/sideband.rs).
+Physical pin timing and analog output levels remain unmeasured.
+
+Band B's [paired filters](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/middle/active/paired.rs)
+use the same 24 input samples. On a full reset the first filter clears
+79 history words in AM and 31 in SSB or CW. A bandwidth change can
+branch to `0x1181E54C`, preserving the earlier history. The loops at
+`0x1181E568` and `0x1181E5A6` clear two words per second-order section
+at `0x1182A440` and `0x1182A7B0`. The [coefficient checks](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/middle/biquad.rs)
+compare the table address, sample count and section count before each cascade.
+
+| Band B setting | First cascade | Second cascade |
+| --- | ---: | ---: |
+| SSB high cut, menu 120 | 6 or 7 | 4 |
+| CW width, menu 121 | 3 to 6 | 4 |
+| AM high cut, menu 122 at 3.0 kHz | 10 | 4 |
+| AM high cut at 4.5, 6.0 or 7.5 kHz | 11 | 5 |
+
+The [menu tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/tests/dsp/live/sideband/filters.rs)
+also check all seven pitches in menu 170. With the default 800 Hz
+pitch and a serial tone 200 Hz above the IF, menu 171 switches the
+beat from 1,000 to 600 Hz. These settings agree with the TH-D75
+Operating Tips, sections 5.10.1 through 5.10.3.
+
+The DSP command handler copies the ARM mailbox at `0x80000000` to
+`0x11829C60`. Its audio callback must clear the busy bit in both
+copies before the host delivers ARM IRQ 29. In the opposite direction,
+[task 2](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/resume/live.rs)
+can consume several posts before blocking again. Its outgoing ring at
+`0x80009800` has eight 20-byte rows. The emulator checks the linked
+mailbox nodes and each row against the original post. The read and
+write cursors wrap independently of the wire sequence byte. Publication
+at `0x80000080` requires the ARM to clear the header on IRQ 30.
+
+With the stock Battery Saver enabled, command `80 10` selects
+`0x80005A20` and callback `0x80006D60`. The DSP follows a six-frame
+countdown in `0x11834567`, updates the state at `0x80000130` and
+queues a group 0 command `0x90`. While asleep it skips mixing and TX
+refill. Input DMA and mailbox service continue. The wake path resets
+the filters before normal output resumes.
+
+The [MODE test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/tests/dsp/live.rs)
+observes group 4 on band A and group 5 on band B. In the tested
+channel mode, the guest reports `0xA7` with bytes `B8 0B`, then
+`0xAD` with no payload on carrier acquisition. Removing the carrier
+produces another `0xA7`. These are status messages. This test supplies
+no encoded speech and establishes no voice decoding.
+
+Menus 911 and 913 send group 1 command 6. The [DSP handler](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/interrupt/link/command.rs)
+at `0x80003740` compares the five RX EQ level bytes at `0x8000045C`
+and `0x11829D88` before copying 12 bytes. The callback at
+`0x800064A0` requests a rebuild when a level changes. Bit 7 at
+`0x118335A8` selects `0x1181F040`. The following reset consumes
+mask `0x10` at `0x118335AC`. After mixing A and B, the DSP uses
+the selected 80-tap FIR at `0x11833684` or the flat one at
+`0x11833694`. The [dual-tone tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/tests/dsp/fm/equalizer.rs)
+measure the change in raw sample power at 0.4, 0.8, 1.6, 3.2 and 6.4 kHz.
+
+Switching on FM Radio Mode from a fresh Home screen selects the
+`0x80004B20` handler for group 1 command `0x10`. It copies 132 bytes
+from `0x80000480` to `0x11829DAC`. The follow-up command `0x12`
+selects `0x80003A40`, copies 164 bytes from `0x80000550` to
+`0x11829E7C` and installs callback `0x80006E80`. The [live FM
+test](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/tests/dsp/live/fm.rs) observes
+group 1 commands `0x90` and `0x92` with payload 1 on blocks +1886
+and +1887. The payload returns to zero on +1986 and +2487 respectively.
+Those numbers include two command completions before the timed input.
+
 ### DSP mailbox headers
 
-Separate [interpreter calls](../emulator/thd75-emu/src/dsp/reset/engine/builders.rs)
+Separate [interpreter calls](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/dsp/reset/engine/builders.rs)
 start at the following V1.03 addresses. Each routine writes the group
 in the low nibble of `0x80000080`, the command at `+1` and the length
 at `+3`. The upper nibble, sequence at `+2` and payload at `+4` stay
@@ -1135,27 +1645,31 @@ untouched. Paired addresses correspond to groups 4 and 5 respectively.
 | `0x80005B20` | 0 | `0x90` | 1 |
 | `0x80005B60` | 0 | `0x92` | 2 |
 | `0x80005560` | 1 | `0x90` | 1 |
+| `0x80006860` | 1 | `0x92` | 1 |
 | `0x80006760` | 3 | `0x91` | 4 |
 | `0x80006560`, `0x800066A0` | 4, 5 | `0x90` | 1 |
 | `0x800060A0`, `0x800060E0` | 4, 5 | `0xA0` | 1 |
 | `0x80005CE0`, `0x80005D20` | 4, 5 | `0xA2` | 0 |
 | `0x80005E60`, `0x80005EA0` | 4, 5 | `0xA4` | 1 |
+| `0x80005BE0`, `0x80005C20` | 4, 5 | `0xA7` | 2 |
+| `0x80005C60`, `0x80005CA0` | 4, 5 | `0xAD` | 0 |
 
 These calls establish header contents in isolation. The
 [first queued message](#first-queued-message) and
 [publication experiment](#isolated-publication) exercise the first
-builder with its caller. See the [runtime model](../emulator/DSP.md#runtime-message-headers)
+builder with its caller. See the [runtime model](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#runtime-message-headers)
 for how the emulator combines these fields with simulated events.
 
 ### Receive inputs
 
-The [receiver model](../emulator/thd75-emu/src/reception.rs) supplies
+The [receiver model](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/reception.rs) supplies
 noise on ADC channels 6 and 7 and signal strength on 8 and 9 via DMA
 and IRQ 76. For an exact match in Hz it supplies the selected level.
 For other frequencies the level is zero. Noise is modeled as
-`max(127 − level, 0)`. Four sampling interrupts per tick and the level
-scale are simulation choices. The firmware filters these inputs and
-controls squelch and scan timing.
+`max(127 − level, 0)`. The level scale is uncalibrated. During ordinary
+ticks the modeled reply path uses four evenly spaced sampling interrupts.
+The running DSP session follows the guest timer deadlines.
+The firmware filters the inputs and controls squelch and scan timing.
 
 | Observation | Band A | Band B |
 | --- | --- | --- |
@@ -1170,13 +1684,13 @@ can still contain intermediate values at the first Home frame.
 Observed scan modes are 0 for off, 1 for band, 2 for program, 3 for MHz,
 4 for memory, 5 for call and 7 for linked groups. Bit 4 marks descending
 direction. The guest can leave that bit set while idle. In the
-[group scan replay](../emulator/scenarios/group-scan.txt), reversing
+[group scan replay](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/scenarios/group-scan.txt), reversing
 mode 7 produced `0x17`. With group 0 linked only in slot 29 of menu 203,
 V1.03 entered ordinary memory scan. With slot 28 alone it entered mode 7.
 Menu 134 controls Priority Scan separately. During a
-[priority check](../emulator/scenarios/priority.txt), V1.03 can retune
+[priority check](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/scenarios/priority.txt), V1.03 can retune
 receiver B before the front-panel frequency at `0xC23E3728` changes.
-The [receiver tests](../emulator/thd75-emu/src/reception/tests.rs)
+The [receiver tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/reception/tests.rs)
 check for the return to the original frequency after the carrier clears.
 
 The ARM routine at `0xC00A749E` unpacks ADC samples into 32-bit slots
@@ -1184,13 +1698,15 @@ at `0xC23E41E4`. The IC2029 schematic in the TH-D75 service manual
 (RA096 Rev.001) maps channel 1 to VBAT, 4 to `CHG_TH`, 8 and 9 to the
 A/B meters and 10 to VDCIN. On a fresh virtual radio, 120 gave a full battery
 indicator and 170 could produce a charge warning. These values are
-uncalibrated. The [peer](../emulator/thd75-emu/src/peer.rs) samples the
+uncalibrated. The [peer](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer.rs) samples the
 guest's stored values after DMA.
 
 The ARM publishes receive tone requests at `0x80000C04` for band A and
-`0x80001004` for band B. The first two bytes are mode and code. Tests
-with key 8 on a fresh guest observed `(1, 8)` for CTCSS and `(2, 0)`
-for DCS. These bytes report the request independently of tone detection.
+`0x80001004` for band B. Byte 0 selects mode. Mode 1 reads the
+CTCSS index at +1. Mode 2 reads the DCS index at +2. The byte at
++1 can remain nonzero after switching to DCS. A fresh guest selects
+CTCSS index 8 and DCS index 0. **F → 8 → Up → Enter** increments
+the selected index. DCS index 1 selects 025 (`0x006B7815`).
 
 The DSP image contains two consecutive tone tables. File offset `0x48E40`
 (shared address `0x80008E40`) holds 104 little-endian 32-bit words. Each
@@ -1201,17 +1717,24 @@ File offset `0x48FE0`
 (shared address `0x80008FE0`) holds 50 little-endian 16-bit frequencies
 in tenths of a Hz. These agree with the CTCSS labels at
 `0xC0004FF8 + 40 × index`. Index 8 gives 88.5 Hz and DCS index 0 gives
-023. The [host audio detector](../emulator/DSP.md#try-the-tone-gate)
-uses both tables. Native DSP audio processing remains unmodeled.
+023. The [host audio detector](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#try-the-tone-gate)
+uses both tables for modeled replies. With DSP firmware,
+[serial input tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/peer/tests/dsp/fm.rs)
+exercise the guest detectors on both bands. An 88.5 Hz sine opens
+CTCSS index 8, while 123 Hz leaves it closed. For DCS 023, the tested
+input repeats `0x763813` low bit first at 134.4 symbols per second,
+with a negative sample for a one bit. The DSP sends command `0x90`
+in group 4 or 5. Payload 2 indicates acquisition. Opposite polarity
+did not produce an acquisition in this test.
 
-The [recording monitor](../emulator/DSP.md#monitor-a-recording)
+The [recording monitor](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#monitor-a-recording)
 combines detected tones with the firmware's tuning, mode, call and
 squelch state every 10 ms. Its WAV samples come from the local input.
 The guest never receives encoded speech.
 
 ### UART inputs and controller status
 
-The [UART input model](../emulator/thd75-emu/src/serial/input.rs)
+The [UART input model](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/serial/input.rs)
 raises IRQ 25 for UART0 and IRQ 53 for UART1. In V1.03 the handler at
 `0xC00EFD48` fills separate 1,024-byte rings. The consumer at
 `0xC00EFEDA` advances the read indices. Tests check ring wrap and byte
@@ -1220,8 +1743,8 @@ timing, an external protocol or DSP behavior.
 
 Enabling menu 930 starts an internal controller on UART2
 (`0x01D0D000`). V1.03 requests PSC1 module 13 and transmits on DMA
-channel 31. The [fixture](../emulator/thd75-emu/src/serial/controller.rs)
-answers in memory via IRQ 61. The [Home comparison](../emulator/PANEL.md#comparing-home-displays)
+channel 31. The [fixture](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/serial/controller.rs)
+answers in memory via IRQ 61. The [Home comparison](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/PANEL.md#comparing-home-displays)
 uses the guest-rendered connection indicator. The public UART byte
 counters still refer to UART0 and UART1.
 
@@ -1233,7 +1756,7 @@ so busy waits can finish between ticks.
 
 ### GPS input over the emulated UART
 
-The [GPS model](../emulator/thd75-emu/src/serial/gps.rs) sends stationary
+The [GPS model](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/serial/gps.rs) sends stationary
 fixes or loss of fix to UART1. Task 17 handles DLE framing at
 `0xC00A7F24`. Command `0xD3` passes the sentence to task 16. In the
 working sequence RMC, GGA and GSA precede GSV, which triggers batch
@@ -1246,7 +1769,7 @@ Latitude and longitude start at offsets 6 and 10. Each contains degrees,
 minutes and a little-endian halfword of ten-thousandths of a minute.
 The low two bits of byte 14 equal 1 for a valid fix. Bits 2 and 3 mark
 south and west. Time conversion uses the quarter-hour index at
-`0xC0C01083`, with 56 representing UTC. The [clock tests](../emulator/thd75-emu/src/rtc.rs)
+`0xC0C01083`, with 56 representing UTC. The [clock tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/thd75-emu/src/rtc.rs)
 cover crossing a date boundary when generating the UTC timestamp.
 
 ## References and prior work

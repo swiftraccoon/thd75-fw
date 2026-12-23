@@ -1,8 +1,12 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Replay one private DSP publication in disposable ARM guests. IRQ 30
-//! and sampling remain host inputs. Never attach a persistent profile.
+//! Replay one private DSP publication or deliver the interrupt-driven
+//! response in disposable ARM guests. Never attach a persistent profile.
+
+mod bridge;
+mod fm;
+mod live;
 
 use std::{env, path::PathBuf};
 
@@ -12,7 +16,7 @@ use crate::machine::{current, num, watch};
 use crate::peer::{
     INFO, RESULT, RX, STARTUP_PACKET, STATE, deliver, finish_exchange, notify, prepare,
 };
-use crate::{Images, startup};
+use crate::{DspMode, DspStartupStatus, Images, Radio, startup};
 
 const MIRROR: u64 = 0xc0c4_e3ee;
 
@@ -24,7 +28,37 @@ fn stock() -> Result<Images> {
 
 #[test]
 #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-fn publication_and_resource_status() -> Result<()> {
+fn guest_startup_survives_runtime_traffic_and_rewind() -> Result<(), Box<dyn std::error::Error>> {
+    for mode in [DspMode::Firmware, DspMode::Reply, DspMode::Timeout] {
+        let mut radio = Radio::with_dsp(stock()?, mode)?;
+        let expected = match mode {
+            DspMode::Firmware => Some((0x01, 127)),
+            DspMode::Reply => Some((0x80, 0)),
+            DspMode::Timeout => None,
+        }
+        .map(|(ambe_status, event_result)| DspStartupStatus {
+            mode,
+            packet_status: 0,
+            ambe_status,
+            prompt_status: 0,
+            event_result,
+        });
+        assert_eq!(radio.dsp_startup_status(), expected);
+        let checkpoint = radio.snapshot()?;
+        if mode == DspMode::Reply {
+            radio.dsp_status_value(1)?;
+        }
+        radio.advance(8)?;
+        assert_eq!(radio.dsp_startup_status(), expected);
+        radio.rewind(&checkpoint)?;
+        assert_eq!(radio.dsp_startup_status(), expected);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
+fn publication_and_resource_status() -> Result<(), Box<dyn std::error::Error>> {
     let images = stock()?;
     let settings = startup::defaults(&images)?;
     let (published, ambe) = crate::dsp::startup_reply(&images)?;
@@ -52,12 +86,13 @@ fn publication_and_resource_status() -> Result<()> {
         (&recorded, published, ambe, 127, false),
         (&recorded, published, 0x80, 0, false),
     ] {
-        let mut cpu = startup::waiting_for_dsp(&images, before.clone())?;
+        let (mut cpu, _guard) = startup::waiting_for_dsp(&images, before.clone())?;
         let hooks = notify(&mut cpu, packet, info, result)?;
         let devices = &cpu.get_data().devices;
         assert_eq!(devices.ticks, 0);
         assert_eq!(devices.peer.samples, 0);
-        assert!(!devices.peer.event_seen, "event 9 before sampling");
+        assert_eq!(devices.peer.startup, Some([packet[4], info, 0]));
+        assert_eq!(devices.peer.event_result, None, "event 9 before sampling");
         assert_eq!(devices.irq_counts.get(&30), Some(&1));
         let nor = &cpu.get_data().nor;
         let expected = if writes { &recorded } else { before };
@@ -76,6 +111,7 @@ fn publication_and_resource_status() -> Result<()> {
         );
         let activity = nor.activity();
         finish_exchange(&mut cpu, hooks)?;
+        assert_eq!(cpu.get_data().devices.peer.event_result, Some(result));
         assert!(
             cpu.get_data().nor.activity() == activity,
             "unexpected write during sampling"
@@ -86,12 +122,12 @@ fn publication_and_resource_status() -> Result<()> {
 
 #[test]
 #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-fn voice_errors_stop_before_timeout_cancellation() -> Result<()> {
+fn voice_errors_stop_before_timeout_cancellation() -> Result<(), Box<dyn std::error::Error>> {
     let images = stock()?;
     let settings = startup::defaults(&images)?;
     let (packet, _) = crate::dsp::startup_reply(&images)?;
     for status in [1, 2] {
-        let mut cpu = startup::waiting_for_dsp(&images, settings.clone())?;
+        let (mut cpu, _guard) = startup::waiting_for_dsp(&images, settings.clone())?;
         let _hooks = prepare(&mut cpu, 127)?;
         // Verify the Thumb branch to itself and stop on the second
         // visit, well before the guest instruction budget expires.
@@ -114,7 +150,7 @@ fn voice_errors_stop_before_timeout_cancellation() -> Result<()> {
         assert_eq!(num(&cpu, RESULT, 1)?, 127);
         let peer = &cpu.get_data().devices.peer;
         assert!(
-            !peer.cancelled && !peer.event_seen,
+            !peer.cancelled && peer.event_result.is_none(),
             "unexpected DSP progress"
         );
         assert_eq!(cpu.get_data().nor.bus_writes, 0);

@@ -113,17 +113,28 @@ fn session(client: fn(ChildStdin, ChildStdout) -> Result<()>) -> Result<(ExitSta
     })
 }
 
+fn check(condition: bool, message: impl Into<String>) -> Result<(), Box<dyn std::error::Error>> {
+    if condition {
+        Ok(())
+    } else {
+        Err(message.into().into())
+    }
+}
+
 #[test]
 #[ignore = "requires THD75_SECTIONS, optionally THD75_BOOT and THD75_REPLY"]
-fn pipe_flushes_each_frame_and_quits() -> Result<()> {
+fn pipe_flushes_each_frame_and_quits() -> Result<(), Box<dyn std::error::Error>> {
     let (status, diagnostic) = session(exchange)?;
-    ensure!(status.success(), "CLI exited with {status}: {diagnostic}");
+    check(
+        status.success(),
+        format!("CLI exited with {status}: {diagnostic}"),
+    )?;
     Ok(())
 }
 
 #[test]
 #[ignore = "requires THD75_SECTIONS, optionally THD75_BOOT and THD75_REPLY"]
-fn pipe_rejects_back_at_home_without_another_frame() -> Result<()> {
+fn pipe_rejects_back_at_home_without_another_frame() -> Result<(), Box<dyn std::error::Error>> {
     let (status, diagnostic) = session(|mut input, mut output| {
         let header = b"LCD1 Home - 0 129600\n";
         let mut first = vec![0; header.len() + WIDTH * HEIGHT * 3];
@@ -134,10 +145,10 @@ fn pipe_rejects_back_at_home_without_another_frame() -> Result<()> {
         ensure!(output.read(&mut [0])? == 0, "unexpected frame after back");
         Ok(())
     })?;
-    ensure!(!status.success(), "back at Home should fail");
-    ensure!(
+    check(!status.success(), "back at Home should fail")?;
+    check(
         diagnostic.contains("back is unavailable at Home"),
-        "unexpected error: {diagnostic}"
-    );
+        format!("unexpected error: {diagnostic}"),
+    )?;
     Ok(())
 }

@@ -453,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn remap_and_save_require_explicit_commit() -> Result<()> {
+    fn remap_and_save_require_explicit_commit() -> Result<(), Box<dyn std::error::Error>> {
         let temp = env::temp_dir().join(format!(
             "thd75-keys-{}-{}",
             std::process::id(),
@@ -505,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn modal_captures_keys_and_escape_discards_draft() -> Result<()> {
+    fn modal_captures_keys_and_escape_discards_draft() -> Result<(), Box<dyn std::error::Error>> {
         let ctx = egui::Context::default();
         let mut bindings = Controls::default();
         bindings.open();

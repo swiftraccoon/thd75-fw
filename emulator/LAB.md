@@ -1,8 +1,14 @@
 # Virtual stations and GPS routes
 
-Start a fresh V1.03 radio with DSP replies in the [desktop app](README.md).
+For these decoded reports select **DSP reply** in the [desktop app](README.md)
+or pass `--reply` to the CLI. For live DSP detection use [station audio](DSP.md#listen-to-a-receive-test).
 Everything here runs locally. All stations are synthetic. No microphone,
 location permission, serial port, network or physical radio is involved.
+
+In **Tools → Lab**, hover over **AMBE** for the
+[startup status](DSP.md#run-the-dsp-in-a-radio-session). The simulated
+reply sets the ready bit. The V1.03 updater alone leaves it clear.
+The D-STAR examples below supply decoded reports.
 
 ## Receive an APRS position
 
@@ -20,7 +26,7 @@ location permission, serial port, network or physical radio is involved.
 Run the [same test](scenarios/aprs.txt) from `emulator/` in the CLI.
 
 ```sh
-./target/release/thd75-emu-cli ../ref/extracted --clock --replay scenarios/aprs.txt
+./target/release/thd75-emu-cli "$THD75_SECTIONS" --reply --clock --replay scenarios/aprs.txt
 ```
 
 ## Move a station and receive digital reports
@@ -38,7 +44,7 @@ behavior with weather, an object and telemetry. The script ends on the
 guest's Station List with **TEL**, **Ridge**, **N0CALL** and **WXTEST**.
 
 ```sh
-./target/release/thd75-emu-cli ../ref/extracted --clock \
+./target/release/thd75-emu-cli "$THD75_SECTIONS" --reply --clock \
   --replay scenarios/aprs-stations.txt aprs-history
 ```
 
@@ -70,7 +76,7 @@ appeared as `ack15` and the original message stayed in row one. There
 is no outgoing message in this exercise and no delivery confirmation.
 
 ```sh
-./target/release/thd75-emu-cli ../ref/extracted --clock \
+./target/release/thd75-emu-cli "$THD75_SECTIONS" --reply --clock \
   --replay scenarios/aprs-messages.txt aprs-history
 ```
 
@@ -115,7 +121,7 @@ Run the [D-STAR scenario](scenarios/dstar.txt) to stop at the popup.
 Append `tap:left select:600 enter` to finish on the RX History list.
 
 ```sh
-./target/release/thd75-emu-cli ../ref/extracted --replay scenarios/dstar.txt
+./target/release/thd75-emu-cli "$THD75_SECTIONS" --reply --replay scenarios/dstar.txt
 ```
 
 The replay line `dstar:A:N0CALL:D75:Hello from the lab!` requires an open
@@ -156,8 +162,8 @@ group 4 or 5 mailbox for A or B. In the tested receive state, command
 `0x90` with payload `2` opens the tone gate and `0` closes it. Lab reads
 the resulting state back from the guest. The carrier squelch remains a
 separate observation. For a synthesized tone or a local WAV recording,
-try the [offline detector](DSP.md#try-the-tone-gate). The DSP's native
-audio processing and detection latency remain unmodeled.
+try the [offline detector](DSP.md#try-the-tone-gate). For timing with the loaded DSP,
+try [a live tone](DSP.md#listen-to-a-receive-test).
 
 ## Play a route
 
@@ -180,7 +186,7 @@ Run the [combined scenario](scenarios/route.txt) for a route with a
 changing tone. Replay files can contain recorded or hand-written fixes.
 
 ```sh
-./target/release/thd75-emu-cli ../ref/extracted --clock --replay scenarios/route.txt
+./target/release/thd75-emu-cli "$THD75_SECTIONS" --reply --clock --replay scenarios/route.txt
 ```
 
 | Replay line | Effect |

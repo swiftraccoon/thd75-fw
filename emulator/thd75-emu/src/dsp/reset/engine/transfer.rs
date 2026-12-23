@@ -35,7 +35,7 @@ impl Cpu {
         let extended = op & 0x100 != 0;
         let unaligned = extended && matches!(kind, 2 | 3 | 5 | 7);
         let (width, load) = match (extended, kind) {
-            (false, 0) => (2, true),
+            (false, 0 | 4) => (2, true),
             (false, 1 | 2) => (1, true), // LDBU or sign-extending LDB
             (false, 3) => (1, false),
             (false, 5) => (2, false),
@@ -72,6 +72,8 @@ impl Cpu {
             Access::Nonaligned
         } else if !extended && kind == 2 {
             Access::SignedByte
+        } else if !extended && kind == 4 {
+            Access::SignedHalfword
         } else {
             Access::Aligned
         };

@@ -3,10 +3,21 @@
 
 //! Follow task 0's two posts to the DDR worker. The first installs a
 //! callback table. The second dispatches through the table's first slot.
+//! Only V1.03's known worker is executed. Other targets remain entry probes.
+
+mod channels;
+mod clear;
+mod first;
+mod second;
+mod worker;
 
 use super::{Cpu, fetch, post::word};
 use crate::dsp::reset::memory::DDR_TABLE_PTR;
 use anyhow::{Context as _, Result, ensure};
+
+pub(super) const TABLES_RETURN: u32 = 0xc203_5b04;
+const WORKER: u32 = 0xc203_7ea0;
+pub(super) const WORKER_RETURN: u32 = 0xc203_5af8;
 
 #[derive(Clone, Debug)]
 pub(in crate::dsp) struct Ddr {
@@ -19,6 +30,14 @@ pub(in crate::dsp) struct Ddr {
     pub(in crate::dsp) argument: u32,
     pub(in crate::dsp) table: u32,
     pub(in crate::dsp) target: u32,
+}
+
+impl Ddr {
+    // Only the known callback runs to completion. An alternate slot can
+    // even point directly at the return address without running the worker.
+    pub(in crate::dsp) const fn returned(&self) -> bool {
+        self.target == WORKER
+    }
 }
 
 impl Cpu {
@@ -186,6 +205,9 @@ impl Cpu {
             external.eq((DDR_TABLE_PTR..).zip(table.to_le_bytes())),
             "unexpected shared or DDR writes during DSP dispatch"
         );
+        if target == WORKER {
+            self.finish_ddr(mailbox)?;
+        }
         Ok(Ddr {
             mailbox,
             receiver,
@@ -207,7 +229,8 @@ mod tests {
     use std::{env, path::PathBuf};
 
     #[test]
-    fn compact_sender_stores_use_opposite_banks_and_keep_the_tail() -> Result<()> {
+    fn compact_sender_stores_use_opposite_banks_and_keep_the_tail()
+    -> Result<(), Box<dyn std::error::Error>> {
         // STW A4,*+B15[2] then STW B4,*+B15[1]. Use distinct bytes
         // and nonzero stack data to expose a wrong width or offset.
         let mut cpu = Cpu::start(
@@ -233,7 +256,64 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn indirect_branch_follows_the_first_ddr_slot_and_stops_before_execution() -> Result<()> {
+    fn worker_rejects_changed_kernels_stubs_and_math_entry()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let path = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
+        let mut data = std::fs::read(path.join("DATA_00E0_0x00E00000.bin"))?;
+        let voice = std::fs::read(path.join("DATA_0160_0x01600000.bin"))?;
+        // A pre-cleared image cannot stand in for actual zero stores.
+        let reset = inspect(&data, BASE, &voice, &crate::dsp::ambe::erased())?;
+        assert_eq!(reset.progress.pc, 0x8000_8d10);
+        assert_eq!(reset.progress.stack, 0x1183_9238);
+
+        // Change one bit in the low half of the full angle increment.
+        // The Q15 tables must change independently of the cosine window.
+        let [angles, window] = reset.progress.tables.context("missing DSP tables")?;
+        let mut edited = data.clone();
+        *edited
+            .get_mut(0x96ba5)
+            .context("missing DSP angle increment")? ^= 0x80;
+        let [changed, unchanged] = inspect(&edited, BASE, &voice, &crate::dsp::ambe::erased())?
+            .progress
+            .tables
+            .context("missing edited tables")?;
+        assert_ne!(angles, changed);
+        assert_eq!(window, unchanged);
+        for off in [
+            0x97ef0, // 24-byte records
+            0x97f50, // five doublewords
+            0x97fc4, // first 40-byte bank
+            0x98014, // second 40-byte bank
+            0x98540, // BNOP B3,4
+            0x217c4, // first MPYSP
+            0x492d4, // indirect channel callback
+            0x95ba8, // first pinmux read
+            0x95cc4, // first doubleword TX clear
+            0x95d0c, // second pair of RX clears
+            0x95dc0, // initial EDMA reset write
+            0x22420, // second EDMA registration call
+            0x95e48, // GPIO serial setup
+        ] {
+            let op = data
+                .get_mut(off..off + 4)
+                .context("missing DSP instruction")?;
+            let saved: [u8; 4] = (*op).try_into()?;
+            op.fill(0);
+            assert!(
+                inspect(&data, BASE, &voice, &crate::dsp::ambe::erased()).is_err(),
+                "accepted missing DSP instruction at {off:#x}"
+            );
+            data.get_mut(off..off + 4)
+                .context("lost DSP instruction")?
+                .copy_from_slice(&saved);
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires local V1.03 sections"]
+    fn indirect_branch_follows_the_first_ddr_slot_and_stops_before_execution()
+    -> Result<(), Box<dyn std::error::Error>> {
         let path = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let mut data = std::fs::read(path.join("DATA_00E0_0x00E00000.bin"))?;
         let voice = std::fs::read(path.join("DATA_0160_0x01600000.bin"))?;
@@ -243,12 +323,29 @@ mod tests {
             .get_mut(0x99fd0..0x99fd8)
             .context("missing DDR table")?;
         table.copy_within(4..8, 0);
-        let reset = inspect(&data, BASE, &voice, [255; 32])?;
+        let reset = inspect(&data, BASE, &voice, &crate::dsp::ambe::erased())?;
         assert_eq!(reset.progress.pc, 0xc203_79e0);
         assert_eq!(reset.progress.stack, 0x1183_7e20);
+        assert!(reset.progress.interrupt.is_none());
+        data.get_mut(0x99fd0..0x99fd4)
+            .context("missing callback")?
+            .copy_from_slice(&WORKER_RETURN.to_le_bytes());
+        let reset = inspect(&data, BASE, &voice, &crate::dsp::ambe::erased())?;
+        assert_eq!(reset.progress.pc, WORKER_RETURN);
+        assert!(reset.progress.interrupt.is_none());
+        assert!(
+            crate::dsp::interrupt_reply(
+                &data,
+                BASE,
+                &voice,
+                &crate::dsp::ambe::erased(),
+                crate::dsp::Pins::STOCK
+            )
+            .is_err()
+        );
         *data.get_mut(0x99fd0).context("missing callback")? |= 1;
         assert!(
-            inspect(&data, BASE, &voice, [255; 32]).is_err(),
+            inspect(&data, BASE, &voice, &crate::dsp::ambe::erased()).is_err(),
             "misaligned callback"
         );
         Ok(())

@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
+#![doc = include_str!("../README.md")]
+
 //! Display and front keys for an offline TH-D75 or a linked comparison pair.
 
 mod browser;
@@ -10,6 +12,7 @@ mod pace;
 mod panel;
 mod playback;
 mod recording;
+mod speaker;
 mod tools;
 mod worker;
 
@@ -26,7 +29,7 @@ use thd75_emu::{
     CatalogPatch, DspMode, HEIGHT, Key, PanelKey, Project, Radio, Screen, Telemetry, View, WIDTH,
 };
 
-const USAGE: &str = "Usage: thd75-emu-gui [<sections-dir|updater.exe>] [--boot <file>] [--boot-input <n>] [--reply | --timeout] [--profile <dir>] [--patched <dir> | --catalog <name> | --project <file>] [--compare] [--capture-dir <directory>] [--paused] [--record | --replay <file> | --demo <name>] [--check]";
+const USAGE: &str = "Usage: thd75-emu-gui [<sections-dir|updater.exe>] [--boot <file>] [--boot-input <n>] [--reply | --firmware-dsp | --timeout] [--profile <dir>] [--patched <dir> | --catalog <name> | --project <file>] [--compare] [--capture-dir <directory>] [--paused] [--record | --replay <file> | --demo <name>] [--check]";
 
 #[derive(Clone)]
 struct Source {
@@ -109,13 +112,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<(Source, bool)> {
             ensure!(value <= 15, "expected boot input 0..15");
             boot_input = Some(value);
         } else if arg == "--catalog" && catalog.is_none() {
-            catalog = Some(
-                args.next()
-                    .context(USAGE)?
-                    .to_str()
-                    .context(USAGE)?
-                    .parse()?,
-            );
+            let value = args.next().context(USAGE)?;
+            catalog = Some(value.to_str().context(USAGE)?.parse()?);
         } else if arg == "--compare" && !compare {
             compare = true;
         } else if arg == "--demo" && guide.is_none() {
@@ -132,6 +130,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<(Source, bool)> {
             check = true;
         } else if arg == "--reply" && dsp.is_none() {
             dsp = Some(DspMode::Reply);
+        } else if arg == "--firmware-dsp" && dsp.is_none() {
+            dsp = Some(DspMode::Firmware);
         } else if arg == "--timeout" && dsp.is_none() {
             dsp = Some(DspMode::Timeout);
         } else if matches!(
@@ -157,6 +157,14 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<(Source, bool)> {
             bail!("{USAGE}");
         }
     }
+    let dsp = dsp.unwrap_or_else(|| {
+        guide
+            .as_ref()
+            .map_or_else(DspMode::default, playback::Guide::default_dsp)
+    });
+    if let Some(lesson) = &guide {
+        lesson.validate_dsp(dsp)?;
+    }
     let source = Source {
         record,
         project: project.as_deref().map(Project::read).transpose()?,
@@ -171,7 +179,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<(Source, bool)> {
         boot,
         patched,
         profile,
-        dsp: dsp.unwrap_or(DspMode::Reply),
+        dsp,
         capture,
     };
     source.validate(check)?;
@@ -263,11 +271,13 @@ impl KeyState {
 }
 
 struct Frame {
+    pcm: Vec<i32>,
     reference: Option<worker::Reference>,
     readings: tools::Readings,
     response: Option<Result<tools::Reply>>,
     screen: Screen,
     activity: Telemetry,
+    dsp_blocks: Option<u64>,
     clock: String,
     keys: KeyState,
     export: Option<Result<PathBuf>>,
@@ -290,10 +300,11 @@ enum Request {
 
 impl Worker {
     fn start(source: Source, ctx: Context) -> Result<Self> {
-        let (commands, requests) = mpsc::sync_channel::<(Request, Option<PathBuf>)>(1);
+        // Live audio may have one 50 ms period running and one queued.
+        let (commands, requests) = mpsc::sync_channel::<(Request, Option<PathBuf>)>(2);
         let (frames, replies) = mpsc::channel();
-        // Construct and drop the CPU on this thread. Only owned RGB frames,
-        // user actions and errors cross the channel.
+        // Construct and drop the CPU on this thread. The UI receives owned
+        // LCD frames, audio samples and readings at command boundaries.
         let worker = thread::Builder::new()
             .name("TH-D75".into())
             .spawn(move || {
@@ -323,11 +334,38 @@ impl Drop for Worker {
 
 // Idle frames share the same single-request channel as user actions, but
 // controls stay enabled and queue input while an idle frame is in flight.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pending {
     None,
     Idle,
+    Audio,
+    AudioPair,
     Action,
+}
+
+impl Pending {
+    const fn idle(self) -> bool {
+        matches!(self, Self::Idle | Self::Audio | Self::AudioPair)
+    }
+
+    // A redraw may arrive just after the next audio deadline. Submit
+    // one more period while the worker is busy so the guest need not
+    // wait for another redraw. Never queue behind an interactive action.
+    const fn advance(self, live: bool) -> Option<Self> {
+        match (self, live) {
+            (Self::None, false) => Some(Self::Idle),
+            (Self::None, true) => Some(Self::Audio),
+            (Self::Audio, true) => Some(Self::AudioPair),
+            _ => None,
+        }
+    }
+
+    const fn accepted(self) -> Self {
+        match self {
+            Self::AudioPair => Self::Audio,
+            _ => Self::None,
+        }
+    }
 }
 
 struct App {
@@ -337,6 +375,7 @@ struct App {
     screen: Option<Screen>,
     pending: VecDeque<panel::Input>,
     activity: Telemetry,
+    dsp_blocks: Option<u64>,
     clock: String,
     texture: Option<TextureHandle>,
     comparison: Option<panel::Comparison>,
@@ -374,6 +413,7 @@ impl App {
             screen: None,
             pending: VecDeque::new(),
             activity: Telemetry::default(),
+            dsp_blocks: None,
             texture: None,
             comparison: None,
             layout: panel::LayoutState::default(),
@@ -386,11 +426,13 @@ impl App {
 
     fn accept(&mut self, ctx: &Context, frame: Frame) -> Result<()> {
         let Frame {
+            pcm,
             reference,
             readings,
             response,
             screen,
             activity,
+            dsp_blocks,
             clock,
             keys,
             export,
@@ -421,26 +463,31 @@ impl App {
                 self.screen.as_ref(),
             )?;
         }
+        if self.pace.speed() == 1 {
+            self.tools.audio.push(&pcm);
+        }
         self.player.accept();
         self.tools.accept(readings, response);
         self.screen = Some(screen);
         self.clock = clock;
-        if self.request != Pending::Idle {
+        if !self.request.idle() {
             self.pace.reset();
             self.export = export;
         }
         self.activity = activity;
+        self.dsp_blocks = dsp_blocks;
         self.keys = keys;
-        self.request = Pending::None;
+        self.request = self.request.accepted();
         Ok(())
     }
 
     fn update(&mut self, ui: &mut egui::Ui) -> Result<()> {
-        if self.request != Pending::None {
+        while self.request != Pending::None {
             match self.worker.replies.try_recv() {
                 Ok(frame) => self.accept(ui.ctx(), frame?)?,
                 Err(TryRecvError::Empty) => {
                     ui.ctx().request_repaint_after(Duration::from_millis(100));
+                    break;
                 }
                 Err(TryRecvError::Disconnected) => bail!("The emulator worker stopped."),
             }
@@ -449,6 +496,7 @@ impl App {
             return self.playback(ui);
         }
         if self.tools.open {
+            self.tools.audio.set_paused(true);
             let _ = panel::draw(self, ui);
             if let Some(action) = self.draw_tools(ui) {
                 let output = if action == tools::Action::SaveReplay {
@@ -473,9 +521,7 @@ impl App {
             self.controls.keyboard(ui, &mut self.pending);
         }
         if let Some(action) = panel::draw(self, ui) {
-            if self.request == Pending::Idle
-                || (self.working() && matches!(action, Command::Turn(_)))
-            {
+            if self.request.idle() || (self.working() && matches!(action, Command::Turn(_))) {
                 if self.pending.len() < 32 {
                     self.pending.push_back(panel::Input::Shortcut(action));
                 }
@@ -491,14 +537,25 @@ impl App {
                 self.dispatch(ui.ctx(), action)?;
             }
         }
-        if self.request == Pending::None
-            && !self.setup
-            && !self.tools.open
-            && !self.controls.editing()
+        let paused = self.pace.paused || self.setup || self.tools.open || self.controls.editing();
+        self.tools
+            .audio
+            .set_paused(paused || self.pace.speed() != 1);
+        let live = self.pace.speed() == 1 && self.tools.live_audio();
+        if !paused
+            && self.pending.is_empty()
             && self.screen.is_some()
-            && let Some(ticks) = self.pace.due(ui.ctx())
+            && let Some(next) = self.request.advance(live)
+            && let Some(ticks) = self.pace.due(ui.ctx(), live)
         {
-            self.dispatch(ui.ctx(), Command::Advance(ticks))?;
+            self.worker
+                .commands
+                .as_ref()
+                .context("worker closed")?
+                .try_send((Request::Panel(Command::Advance(ticks)), None))
+                .context("advancing the radio")?;
+            self.request = next;
+            ui.ctx().request_repaint();
         }
         Ok(())
     }
@@ -553,7 +610,7 @@ impl App {
                 return Ok(());
             }
             Command::Backup
-                if self.source.capture.is_none() || self.source.dsp != DspMode::Reply =>
+                if self.source.capture.is_none() || self.source.dsp == DspMode::Timeout =>
             {
                 return Ok(());
             }
@@ -568,11 +625,7 @@ impl App {
                 .try_send((Request::Panel(action), output))
                 .context("sending a radio key")?,
         }
-        self.request = if matches!(action, Command::Advance(_)) {
-            Pending::Idle
-        } else {
-            Pending::Action
-        };
+        self.request = Pending::Action;
         ctx.request_repaint();
         Ok(())
     }
@@ -600,6 +653,7 @@ impl App {
 impl App {
     fn draw(&mut self, ui: &mut egui::Ui) {
         if let Err(error) = self.update(ui) {
+            self.tools.audio.close();
             self.tools.open = false;
             self.error = Some(format!("{error:#}"));
             self.request = Pending::None;
@@ -776,7 +830,7 @@ fn check(source: Source) -> Result<()> {
         capture::check(&mut app, &ctx)?;
     }
     println!("GUI navigation, editing, display, restart, FM mode and card remount passed.");
-    if app.source.dsp == DspMode::Reply {
+    if app.source.dsp != DspMode::Timeout {
         check_tuning(&mut app, &ctx)?;
     }
     if app.source.record {
@@ -797,7 +851,9 @@ With no arguments, choose firmware and profiles in the setup window.
 --paused starts with automatic timer ticks paused. Keys still work.
 --boot-input selects a modeled GPIO setting from 0 to 15. The default is 0.
 --boot starts at the supplied Boot Program. The default starts at application reset.
-The default --reply supplies simulated DSP responses and serial completions.
+The default --firmware-dsp runs the loaded DSP alongside the ARM.
+Use Tools → Audio to attach station audio and enable speaker output.
+--reply supplies simulated DSP responses. Lessons with simulated reports use it by default.
 --timeout lets the firmware DSP startup timer expire.
 --profile saves settings and the virtual card between launches. Omit it with --check.
 --patched loads a local directory of edited sections over the stock base.
@@ -837,8 +893,47 @@ directory and writes one BMP plus a replay if --record was selected."
 mod tests {
     use super::*;
 
+    fn check(
+        condition: bool,
+        message: impl Into<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into().into())
+        }
+    }
+
     #[test]
-    fn check_does_not_touch_a_saved_profile() -> Result<()> {
+    fn live_audio_can_queue_only_one_more_period() -> Result<(), Box<dyn std::error::Error>> {
+        check(
+            Pending::None.advance(false) == Some(Pending::Idle),
+            "idle transition",
+        )?;
+        check(
+            Pending::None.advance(true) == Some(Pending::Audio),
+            "audio transition",
+        )?;
+        check(
+            Pending::Audio.advance(true) == Some(Pending::AudioPair),
+            "audio pair transition",
+        )?;
+        check(
+            Pending::Audio.advance(false).is_none(),
+            "audio transition without request",
+        )?;
+        for state in [Pending::Action, Pending::Idle, Pending::AudioPair] {
+            check(state.advance(false).is_none(), "unexpected false advance")?;
+            check(state.advance(true).is_none(), "unexpected true advance")?;
+        }
+        let remaining = Pending::AudioPair.accepted();
+        check(remaining == Pending::Audio, "wrong remaining state")?;
+        check(remaining.accepted() == Pending::None, "wrong final state")?;
+        Ok(())
+    }
+
+    #[test]
+    fn check_does_not_touch_a_saved_profile() -> Result<(), Box<dyn std::error::Error>> {
         for args in [
             &["stock", "--check", "--profile", "work"][..],
             &["stock", "--patched", "--check"],
@@ -871,6 +966,9 @@ mod tests {
                 ".",
             ],
             &["stock", "--reply", "--timeout"],
+            &["stock", "--reply", "--firmware-dsp"],
+            &["stock", "--firmware-dsp", "--timeout"],
+            &["stock", "--firmware-dsp", "--firmware-dsp"],
             &["stock", "--patched", "a", "--patched", "b"],
         ] {
             assert!(parse(args.iter().map(OsString::from)).is_err(), "{args:?}");
@@ -881,9 +979,25 @@ mod tests {
                 .map(OsString::from),
         )?;
         assert!(!check, "unexpected --check");
-        assert_eq!(source.dsp, DspMode::Reply);
+        assert_eq!(source.dsp, DspMode::Firmware);
+        assert!(!source.paused, "ordinary radio should run automatically");
         assert_eq!(source.profile, Some("work".into()));
         assert_eq!(source.patched, Some("edited".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn firmware_dsp_supports_pause_and_comparison() -> Result<(), Box<dyn std::error::Error>> {
+        for args in [
+            &["stock", "--firmware-dsp", "--paused", "--profile", "demo"][..],
+            &["stock", "--firmware-dsp", "--compare", "--patched", "edits"],
+        ] {
+            let (source, check) = parse(args.iter().map(OsString::from))?;
+            assert!(!check, "unexpected --check");
+            assert_eq!(source.dsp, DspMode::Firmware);
+            assert!(source.paused, "automatic ticks for {args:?}");
+            assert_eq!(source.compare, args.contains(&"--compare"));
+        }
         Ok(())
     }
 }

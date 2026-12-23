@@ -92,7 +92,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn rolling_key_and_contiguous_records() -> Result<()> {
+    fn rolling_key_and_contiguous_records() -> Result<(), Box<dyn std::error::Error>> {
         let mut key = 39;
         let mut record = Vec::new();
         decode(b"930D67E4E627BE", &mut key, &mut record)?;
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires the V1.03 updater and extracted sections"]
-    fn matches_extraction() -> Result<()> {
+    fn matches_extraction() -> Result<(), Box<dyn std::error::Error>> {
         let Some(exe) = std::env::var_os("THD75_UPDATER") else {
             eprintln!(
                 "Skipping updater comparison. Set THD75_UPDATER to the stock V1.03 executable."

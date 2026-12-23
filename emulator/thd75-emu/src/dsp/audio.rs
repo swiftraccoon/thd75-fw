@@ -16,6 +16,24 @@ pub use monitor::{AudioGate, AudioSpan, MonitoredAudio};
 /// when loading an untrusted file so oversized inputs are rejected.
 pub const MAX_WAV_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Borrow the little-endian signed PCM16 samples of a mono WAV
+/// for [live DSP input](crate::Radio::dsp_input). A clip can be
+/// shorter than the one-second window used for tone detection.
+///
+/// # Errors
+///
+/// Rejects malformed or empty audio, files above [`MAX_WAV_BYTES`],
+/// and rates other than the emulator's [`super::Block::PCM_RATE`].
+pub fn receiver_pcm16(data: &[u8]) -> Result<&[[u8; 2]]> {
+    let (bytes, rate) = wav::read(data)?;
+    ensure!(
+        !bytes.is_empty() && rate == super::Block::PCM_RATE,
+        "expected nonempty mono PCM16 at {} Hz",
+        super::Block::PCM_RATE
+    );
+    Ok(bytes.as_chunks::<2>().0)
+}
+
 const RATE: u32 = 8000;
 const CTCSS: usize = 0x48fe0;
 const DCS: usize = 0x48e40;
@@ -318,19 +336,37 @@ mod tests {
     }
 
     #[test]
-    fn dcs_parity_covers_the_entire_word() {
-        let code = 0x76_3813;
-        assert!(valid_dcs(code), "DCS 023 failed validation");
-        for bit in 0..32 {
+    fn receiver_pcm16_requires_the_modeled_rate_but_accepts_short_inputs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let samples = [i16::MIN, 1, -1];
+        let input = wave(48_000, samples.into_iter())?;
+        assert_eq!(receiver_pcm16(&input)?, samples.map(i16::to_le_bytes));
+        for invalid in [
+            wave(8_000, samples.into_iter())?,
+            wave(48_000, std::iter::empty())?,
+            wave(24_000, samples.into_iter())?,
+        ] {
             assert!(
-                !valid_dcs(code ^ (1 << bit)),
-                "missed DCS error in bit {bit}"
+                receiver_pcm16(&invalid).is_err(),
+                "accepted invalid recording"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn reject_short_and_unsupported_wave_files() -> Result<()> {
+    fn dcs_parity_covers_the_entire_word() -> Result<(), Box<dyn std::error::Error>> {
+        let code = 0x76_3813_u32;
+        assert!(valid_dcs(code), "DCS 023 failed validation");
+        for bit in 0..32 {
+            let mask = 1_u32.checked_shl(bit).ok_or("DCS bit shift overflow")?;
+            assert!(!valid_dcs(code ^ mask), "missed DCS error in bit {bit}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reject_short_and_unsupported_wave_files() -> Result<(), Box<dyn std::error::Error>> {
         for (rate, length) in [(8000, 7999), (7999, 8000), (48001, 48001)] {
             assert!(
                 wav::decode(&wave(rate, std::iter::repeat_n(1, length))?).is_err(),
@@ -360,7 +396,8 @@ mod tests {
     }
 
     #[test]
-    fn first_second_handles_dc_noise_and_arbitrary_phase() -> Result<()> {
+    fn first_second_handles_dc_noise_and_arbitrary_phase() -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut table = Tables {
             ctcss: [1000; 50],
             dcs: [0x76_3813; 104],

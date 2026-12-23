@@ -11,10 +11,18 @@ mod control;
 mod ddr;
 mod decode;
 mod dispatch;
+mod dstar;
+mod equalizer;
+mod float;
 mod interrupt;
+pub(crate) use interrupt::Link;
 mod kernels;
 mod mailbox;
+mod pins;
+mod pipeline;
+pub(crate) use pins::Pins;
 mod post;
+mod power;
 mod registration;
 mod resources;
 mod schedule;
@@ -26,7 +34,7 @@ mod voice;
 mod wrapper;
 
 use super::{
-    memory::Memory,
+    memory::{APRS_RING_END, Memory},
     packet::{BASE, Op, fetch},
     prefix::Trace,
 };
@@ -37,9 +45,12 @@ use std::collections::VecDeque;
 struct Registers {
     a: [u32; 32],
     b: [u32; 32],
+    // The packet's write mask, A0..A31 followed by B0..B31.
+    changed: u64,
     tsr: u32,
     istp: u32,
     ilc: u32,
+    fadcr: u32,
     csr: u32,
     ier: u32,
     irp: u32,
@@ -47,6 +58,18 @@ struct Registers {
 }
 
 impl Registers {
+    const fn copy_control(&mut self, source: &Self) {
+        self.tsr = source.tsr;
+        self.istp = source.istp;
+        self.ilc = source.ilc;
+        self.fadcr = source.fadcr;
+        self.csr = source.csr;
+        self.ier = source.ier;
+        self.irp = source.irp;
+        self.itsr = source.itsr;
+    }
+
+    #[inline]
     fn read(&self, b: bool, reg: u32) -> Result<u32> {
         (if b { &self.b } else { &self.a })
             .get(reg as usize)
@@ -54,13 +77,16 @@ impl Registers {
             .context("bad DSP register")
     }
 
+    #[inline]
     fn write(&mut self, b: bool, reg: u32, v: u32) -> Result<()> {
         *(if b { &mut self.b } else { &mut self.a })
             .get_mut(reg as usize)
             .context("invalid destination")? = v;
+        self.changed |= 1 << (u32::from(b) * 32 + reg);
         Ok(())
     }
 
+    #[inline]
     fn live(&self, pred: u32) -> Result<bool> {
         let value = match pred >> 1 {
             0 if pred == 0 => return Ok(true),
@@ -70,6 +96,89 @@ impl Registers {
             _ => bail!("unknown predicate {pred}"),
         };
         Ok((value != 0) ^ (pred & 1 != 0))
+    }
+}
+
+// A parallel MPYLI matures one cycle before a load even when encoded
+// second. Most deadlines arrive in order, so only insert on an inversion.
+// Keep ties in issue order.
+#[derive(Default, Clone)]
+struct Pending {
+    ordered: VecDeque<Load>,
+}
+
+impl Pending {
+    #[inline]
+    fn push_back(&mut self, load: Load) {
+        if self
+            .ordered
+            .back()
+            .is_some_and(|entry| entry.due > load.due)
+        {
+            let index = self.ordered.partition_point(|entry| entry.due <= load.due);
+            self.ordered.insert(index, load);
+        } else {
+            self.ordered.push_back(load);
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Load> {
+        self.ordered.iter()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.ordered.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ordered.is_empty()
+    }
+}
+
+// Saturating instructions set CSR.SAT one cycle after writing their
+// result. Keep each pending set in deadline order, preserving issue
+// order for equal deadlines, so an MVC clear sees the same-cycle set.
+#[derive(Default, Clone)]
+struct Saturations {
+    ordered: VecDeque<u32>,
+}
+
+impl Saturations {
+    const LIMIT: usize = 64;
+
+    fn push_back(&mut self, due: u32) -> Result<()> {
+        ensure!(
+            self.ordered.len() < Self::LIMIT,
+            "DSP saturation queue overflow"
+        );
+        if self.ordered.back().is_some_and(|&last| last > due) {
+            let index = self.ordered.partition_point(|&entry| entry <= due);
+            self.ordered.insert(index, due);
+        } else {
+            self.ordered.push_back(due);
+        }
+        Ok(())
+    }
+
+    fn retire(&mut self, clock: u32) -> bool {
+        let mut set = false;
+        while self.ordered.front().is_some_and(|&due| due <= clock) {
+            let _ = self.ordered.pop_front();
+            set = true;
+        }
+        set
+    }
+
+    fn flush(&mut self) -> bool {
+        let set = !self.ordered.is_empty();
+        self.ordered.clear();
+        set
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.ordered.len()
     }
 }
 
@@ -83,12 +192,13 @@ struct Load {
 }
 
 // Only LDNW/STNW and LDNDW/STNDW may cross an alignment boundary.
-// Ordinary byte transfers need no alignment and only LDB extends the sign.
+// Ordinary byte transfers need no alignment. LDB and LDH sign extend.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Access {
     Aligned,
     Nonaligned,
     SignedByte,
+    SignedHalfword,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -121,6 +231,9 @@ pub(in crate::dsp) struct Progress {
     pub(in crate::dsp) config_bytes: usize,
     pub(in crate::dsp) resources: Option<resources::Resources>,
     pub(in crate::dsp) ddr: Option<ddr::Ddr>,
+    pub(in crate::dsp) tables: Option<[String; 2]>,
+    pub(in crate::dsp) serial: Vec<u32>,
+    pub(in crate::dsp) devices: Option<(Pins, u32)>,
     pub(in crate::dsp) interrupt: Option<interrupt::Trigger>,
     pub(in crate::dsp) service: Option<service::Publication>,
     pub(in crate::dsp) post: Option<post::Post>,
@@ -132,29 +245,72 @@ pub(super) struct Cpu {
     pub(super) memory: Memory,
     pub(super) progress: Progress,
     mailbox_only: bool,
+    dma: Option<registration::Dma>,
+    tail: Option<interrupt::tail::Tail>,
+    delay_groups: u32,
+    exited: Vec<usize>,
+    port: pins::Port,
+    ddr_scratch: bool,
     pub(super) footer: Option<[u8; 32]>,
+    pub(super) resource: Option<std::rc::Rc<[u8]>>,
+    #[cfg(test)]
+    resource_copy: Option<resources::CopyTrace>,
     pub(super) voice: Option<[u8; 34]>,
+    // Independent copies of the guest's unconsumed service rows. A later
+    // interrupt must publish exactly the bytes the receiver enqueued.
+    unconsumed: VecDeque<[u8; 20]>,
     writebacks: u32,
+    saver_writebacks: u32,
     signals: Option<u8>,
+    command_signal: Option<interrupt::Signal>,
     completion: Option<interrupt::Completion>,
     regs: Registers,
     next: Registers,
     clock: u32,
     pc: u32,
     wait: u32,
+    protect_load: bool,
     branches: VecDeque<(u32, u32)>,
-    loads: VecDeque<Load>,
+    loads: Pending,
+    saturations: Saturations,
     link: Option<bool>,
     loop_start: Option<u32>,
 }
 
-const ISSUE_LIMIT: u32 = 100_000;
+// Bound the entire path including startup, the tagged receive run,
+// both retune countdowns and 32 open-channel audio interrupts.
+const ISSUE_LIMIT: u32 = 1_250_000;
 
 const fn signed(value: u32, width: u32) -> u32 {
     ((value << (32 - width)).cast_signed() >> (32 - width)).cast_unsigned()
 }
 
+const CSR_SAT: u32 = 1 << 9;
+
 impl Cpu {
+    // All instructions in a packet read regs and stage writes in next.
+    // A register that was not written by this packet can stay in place.
+    const fn begin_writes(&mut self) {
+        self.next.changed = 0;
+        self.next.copy_control(&self.regs);
+    }
+
+    fn commit(&mut self) -> Result<()> {
+        // TI SPRUFE8B Table 2-9: MVC can clear CSR.SAT but cannot set it;
+        // only a functional unit sets it. Retired SAT updates live in regs.
+        let sat = self.regs.csr & self.next.csr & CSR_SAT;
+        self.regs.copy_control(&self.next);
+        self.regs.csr = (self.regs.csr & !CSR_SAT) | sat;
+        let mut writes = self.next.changed;
+        while writes != 0 {
+            let bit = writes.trailing_zeros();
+            let (b, reg) = (bit >= 32, bit & 31);
+            self.regs.write(b, reg, self.next.read(b, reg)?)?;
+            writes &= writes - 1;
+        }
+        Ok(())
+    }
+
     pub(super) fn start(data: &[u8], trace: &Trace) -> Result<Self> {
         // Unspecified registers start at zero in this model. Preserve
         // the link and pointers produced by the full-width reset stub.
@@ -166,7 +322,13 @@ impl Cpu {
         regs.write(false, 3, trace.target)?;
         Ok(Self {
             memory: Memory {
-                bytes: data.to_vec(),
+                bytes: {
+                    let mut bytes = data.to_vec();
+                    if bytes.len() < APRS_RING_END {
+                        bytes.resize(APRS_RING_END, 0);
+                    }
+                    bytes
+                },
                 changes: Vec::new(),
             },
             progress: Progress {
@@ -175,18 +337,32 @@ impl Cpu {
                 ..Progress::default()
             },
             mailbox_only: false,
+            dma: None,
+            tail: None,
+            delay_groups: 0,
+            exited: Vec::new(),
+            port: pins::Port::new(Pins::STOCK),
+            ddr_scratch: false,
             voice: None,
             footer: None,
+            resource: None,
+            #[cfg(test)]
+            resource_copy: None,
+            unconsumed: VecDeque::new(),
             writebacks: 0,
+            saver_writebacks: 0,
             signals: None,
+            command_signal: None,
             completion: None,
             regs,
             next: regs,
             clock: 0,
             pc: trace.target,
             wait: 0,
+            protect_load: false,
             branches: VecDeque::new(),
-            loads: VecDeque::new(),
+            loads: Pending::default(),
+            saturations: Saturations::default(),
             loop_start: None,
             link: None,
         })
@@ -194,15 +370,15 @@ impl Cpu {
 
     // A load is visible five issue cycles after its source packet. Overlapping
     // iterations in the copy kernel can have several writes to one register.
+    #[inline]
     fn retire(&mut self) -> Result<()> {
-        // A parallel MPYLI matures one cycle before a load even when
-        // encoded second. A stall can pass both deadlines. Stable sorting
-        // preserves issue order for writes due on the same cycle.
-        if self.loads.len() > 1 {
-            self.loads.make_contiguous().sort_by_key(|load| load.due);
-        }
-        while self.loads.front().is_some_and(|l| l.due <= self.clock) {
-            let load = self.loads.pop_front().context("missing load")?;
+        while self
+            .loads
+            .ordered
+            .front()
+            .is_some_and(|l| l.due <= self.clock)
+        {
+            let load = self.loads.ordered.pop_front().context("missing load")?;
             self.regs.write(
                 load.bank,
                 load.reg,
@@ -213,7 +389,14 @@ impl Cpu {
                     .write(load.bank, load.reg + 1, u32::try_from(load.value >> 32)?)?;
             }
         }
+        if self.saturations.retire(self.clock) {
+            self.regs.csr |= CSR_SAT;
+        }
         Ok(())
+    }
+
+    fn schedule_saturation(&mut self, due: u32) -> Result<()> {
+        self.saturations.push_back(due)
     }
 
     // The target becomes visible after five delay slots. This path
@@ -253,10 +436,16 @@ impl Cpu {
         let reg = if width == 8 { reg & !1 } else { reg };
         if load {
             let raw = self.read_data(address, width)?;
-            let value = if mode == Access::SignedByte {
-                u64::from(signed(u32::try_from(raw)?, 8))
-            } else {
-                raw
+            // SPRUFE8B Table 3-14. Only an executed memory load (including
+            // a compact pop) incurs the PROT stall. A delayed arithmetic
+            // result such as INTDP's high word can have the same deadline.
+            if self.protect_load {
+                self.wait = self.wait.max(4);
+            }
+            let value = match mode {
+                Access::SignedByte => u64::from(signed(u32::try_from(raw)?, 8)),
+                Access::SignedHalfword => u64::from(signed(u32::try_from(raw)?, 16)),
+                Access::Aligned | Access::Nonaligned => raw,
             };
             self.loads.push_back(Load {
                 due: self.clock + 5,
@@ -275,26 +464,14 @@ impl Cpu {
         }
     }
 
+    #[inline]
     fn operation(&mut self, insn: Op) -> Result<()> {
-        let pending = self.loads.len();
+        self.protect_load = insn.header & 0x0010_0000 != 0;
         if insn.short {
-            self.compact(insn)?;
+            self.compact(insn)
         } else {
-            self.wide(insn)?;
+            self.wide(insn)
         }
-        // SPRUFE8B Table 3-14. PROT delays every active load,
-        // including compact pops. MPYLI also enqueues a result, but
-        // its deadline is one cycle earlier and it never stalls here.
-        if insn.header & 0x0010_0000 != 0
-            && self.loads.len() > pending
-            && self
-                .loads
-                .back()
-                .is_some_and(|load| load.due == self.clock + 5)
-        {
-            self.wait = self.wait.max(4);
-        }
-        Ok(())
     }
 
     fn check_budget(&self, packets: u32) -> Result<()> {
@@ -308,13 +485,76 @@ impl Cpu {
         Ok(())
     }
 
+    // At IDLE the pipeline has no outstanding timestamp. Rebase its
+    // local issue clock and per-block accounting without changing guest
+    // registers, IRQ state, DMA descriptors or the service counter.
+    fn begin_live_block(&mut self) -> Result<()> {
+        self.check_loop_entry()?;
+        ensure!(
+            self.completion.is_none() && self.command_signal.is_none(),
+            "unfinished DSP interrupt"
+        );
+        // IDLE drains the pipeline before the next block. Any pending
+        // saturation has occurred by then, so set it before rebasing.
+        if self.saturations.flush() {
+            self.regs.csr |= CSR_SAT;
+        }
+        self.clock = 0;
+        self.progress.packets = 0;
+        self.progress.compact = 0;
+        self.progress.wide = 0;
+        self.progress.loops = 0;
+        self.progress.iterations = 0;
+        self.progress.copies = 0;
+        self.memory.changes.clear();
+        Ok(())
+    }
+
     fn issue(&mut self) -> Result<()> {
         self.check_budget(1)?;
         self.retire()?;
+        #[cfg(test)]
+        if self.pc == 0x1180_db18 {
+            dstar::checkpoint::check_payload(
+                dstar::checkpoint::Point::BeforePfcsBranch,
+                dstar::checkpoint::Payload::PfcsBranch(dstar::checkpoint::PfcsBranch {
+                    a0: self.regs.read(false, 0)?,
+                    a3: self.regs.read(false, 3)?,
+                    a4: self.regs.read(false, 4)?,
+                }),
+            )?;
+        }
+        if self.pc == 0x1181_d34a {
+            return self.aprs_control_loop();
+        }
+        if self.pc == 0x1180_db60 {
+            return self.dstar_pack_loop();
+        }
+        if self.pc == 0x1180_d640 {
+            return self.dstar_loop();
+        }
+        if self.pc == 0x1180_d6e2 {
+            return self.dstar_table_loop();
+        }
+        if matches!(
+            self.pc,
+            0x1180_d716 | 0x1180_d76a | 0x1180_d7ba | 0x1180_d80c
+        ) {
+            return self.dstar_zero_loop();
+        }
+        if matches!(self.pc, 0x1180_d73a | 0x1180_d78e | 0x1180_d7e2) {
+            return self.dstar_fill_loop();
+        }
         if self.pc == 0x1181_fdf8 {
             return self.voice_loop();
         }
-        if matches!(self.pc, 0x8000_4148 | 0x8000_4248) {
+        if matches!(
+            self.pc,
+            0x1181_2d88 | 0x1181_3b54 | 0x1181_48f4 | 0x1181_4934
+        ) {
+            return self.skip_even_sample();
+        }
+        if wrapper::is_wrapper_pc(self.pc) {
             return self.wrapper_loop();
         }
         if matches!(
@@ -323,7 +563,7 @@ impl Cpu {
         ) {
             return self.shared_loop();
         }
-        self.next = self.regs;
+        self.begin_writes();
         self.wait = 0;
         self.progress.packets += 1;
         for _ in 0..8 {
@@ -346,9 +586,14 @@ impl Cpu {
                     // The short-copy return matures on the SPLOOP packet.
                     self.loop_start = None;
                 }
-                self.regs = self.next;
+                self.commit()?;
                 if let Some(start) = self.loop_start.take() {
-                    ensure!(start == self.pc, "unexpected SPLOOP length");
+                    ensure!(
+                        start == self.pc,
+                        "unexpected SPLOOP length {start:#x}, pc {:#x} ilc {}",
+                        self.pc,
+                        self.regs.ilc
+                    );
                     if start == 0x1182_25c4 {
                         self.double_loop()?;
                     } else if matches!(start, 0x1181_c6a8 | 0x1182_6eb8 | 0x1182_838e) {
@@ -368,7 +613,8 @@ impl Cpu {
             if self.pc == 0x1182_4ac0 {
                 self.progress.copies += 1;
             }
-            self.issue()?;
+            self.issue()
+                .with_context(|| format!("running DSP to {target:#010x}"))?;
         }
         self.retire()?;
         Ok(())
@@ -426,31 +672,82 @@ impl Cpu {
         self.schedule()
     }
 
+    fn has_worker(&self) -> bool {
+        self.progress
+            .handoffs
+            .iter()
+            .any(|h| h.wait.as_ref().is_some_and(|w| w.mailbox == 0x1183_a258))
+    }
+
+    fn start_probe(&mut self, pins: Pins) -> Result<post::Post> {
+        self.port = pins::Port::new(pins);
+        self.start_tasks()?;
+        ensure!(
+            self.has_worker() && self.progress.routes.get(4) == Some(&8),
+            "no DSP completion interrupt"
+        );
+        let post = self
+            .progress
+            .post
+            .clone()
+            .context("no DSP startup message")?;
+        let worker = self.ddr().context("DSP DDR dispatch")?;
+        ensure!(worker.returned(), "unsupported DSP DDR callback");
+        self.table_setup()?;
+        self.audio_startup()?;
+        self.idle_task()?;
+        Ok(post)
+    }
+
+    pub(super) fn stream(mut self, pins: Pins) -> Result<String> {
+        let control = self.clone();
+        let post = self.start_probe(pins)?;
+        let mut report = self.stream_report(&post)?;
+        report.push_str(&control.loopback(pins)?);
+        Ok(report)
+    }
+
+    pub(super) fn handshake(mut self, pins: Pins) -> Result<Link> {
+        let post = self.start_probe(pins)?;
+        let irq = self.trigger(&post).context("DSP completion interrupt")?;
+        Ok(Link::new(self, post, irq))
+    }
+
     pub(super) fn startup(mut self) -> Result<Progress> {
         self.start_tasks()?;
-        // Both experiments start from the resource return, with their
-        // own copy of RAM. Neither can affect the uninterrupted trace.
-        if let Some(post) = &self.progress.post {
-            let service = self
-                .clone()
-                .service(post)
-                .context("isolated DSP service call")?;
-            if self
-                .progress
-                .handoffs
-                .iter()
-                .any(|h| h.wait.as_ref().is_some_and(|w| w.mailbox == 0x1183_a258))
-            {
-                if self.progress.routes.get(4) == Some(&8) {
-                    self.progress.interrupt = Some(
-                        self.clone()
-                            .trigger(post)
-                            .context("DSP completion interrupt")?,
-                    );
+        if let Some(post) = self.progress.post.clone() {
+            // The unlocked control runs before the DDR dispatch. The
+            // interrupt probe uses the snapshot at the first idle instruction.
+            self.progress.service = Some(
+                self.clone()
+                    .service(&post)
+                    .context("isolated DSP service call")?,
+            );
+            if self.has_worker() {
+                let worker = self.ddr().context("DSP DDR dispatch")?;
+                if worker.returned() {
+                    self.table_setup()?;
+                    let table = |range| {
+                        self.memory
+                            .bytes
+                            .get(range)
+                            .map(crate::images::digest)
+                            .context("short DSP table")
+                    };
+                    self.progress.tables =
+                        Some([table(0x2b370..0x2c370)?, table(0x2a7e8..0x2b328)?]);
+                    self.audio_startup()?;
+                    self.idle_task()?;
+                    if self.progress.routes.get(4) == Some(&8) {
+                        self.progress.interrupt = Some(
+                            self.clone()
+                                .trigger(&post)
+                                .context("DSP completion interrupt")?,
+                        );
+                    }
                 }
-                self.progress.ddr = Some(self.ddr().context("DSP DDR dispatch")?);
+                self.progress.ddr = Some(worker);
             }
-            self.progress.service = Some(service);
         }
         self.progress.pc = self.pc;
         self.progress.stack = self.regs.read(true, 15)?;
@@ -459,5 +756,7 @@ impl Cpu {
     }
 }
 
+#[cfg(test)]
+mod saturation;
 #[cfg(test)]
 mod tests;

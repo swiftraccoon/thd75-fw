@@ -545,8 +545,9 @@ impl Manager {
             let _status = ui.label(&data.status);
         }
         if !home {
-            let _hint =
-                ui.weak("Editing requires unlocked Home, DSP reply mode and both scans stopped.");
+            let _hint = ui.weak(
+                "Editing requires unlocked Home, DSP reply or DSP firmware and both scans stopped.",
+            );
         }
         next.or(tune).or(action)
     }
@@ -556,8 +557,19 @@ impl Manager {
 mod tests {
     use super::*;
 
+    fn check(
+        condition: bool,
+        message: impl Into<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into().into())
+        }
+    }
+
     #[test]
-    fn keypad_tuning_keeps_whole_khz() -> Result<()> {
+    fn keypad_tuning_keeps_whole_khz() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(tuning_khz("145.5")?, 145_500);
         assert_eq!(tuning_khz("430.125")?, 430_125);
         for text in ["144.0125", "0", "1000", "-1", "144."] {
@@ -567,7 +579,8 @@ mod tests {
     }
 
     #[test]
-    fn choosing_an_empty_slot_disarms_prior_confirmation() {
+    fn choosing_an_empty_slot_disarms_prior_confirmation() -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut manager = Manager::default();
         let row = MemoryChannel {
             number: 12,
@@ -576,10 +589,10 @@ mod tests {
             locked_out: true,
             name: "Local".to_owned(),
         };
-        assert!(
+        check(
             channel_label(&row).contains("G02    Skip"),
-            "scan status missing"
-        );
+            "scan status missing",
+        )?;
         manager.accept(Reply {
             accepted: true,
             rows: vec![row],
@@ -590,14 +603,15 @@ mod tests {
             recalled: Some(12),
             status: String::new(),
         });
-        assert_eq!(manager.channel, 12);
-        assert_eq!(manager.group, 2);
-        assert_eq!(manager.name, "Local");
+        check(manager.channel == 12, "wrong channel")?;
+        check(manager.group == 2, "wrong group")?;
+        check(manager.name == "Local", "wrong name")?;
         manager.confirm = Some(Action::Clear(12));
         manager.select(13);
-        assert!(manager.confirm.is_none(), "clear still armed");
-        assert!(manager.name.is_empty(), "name copied to empty channel");
+        check(manager.confirm.is_none(), "clear still armed")?;
+        check(manager.name.is_empty(), "name copied to empty channel")?;
         manager.reset();
-        assert!(manager.last.is_none(), "stale radio state retained");
+        check(manager.last.is_none(), "stale radio state retained")?;
+        Ok(())
     }
 }

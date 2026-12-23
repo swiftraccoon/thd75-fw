@@ -6,7 +6,7 @@
 use std::{fs::File, io::Read, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use thd75_emu::{Radio, Snapshot};
+use thd75_emu::{DspMode, Radio, Snapshot};
 
 use super::{Action, Session, session::preserves_spaces};
 
@@ -111,6 +111,21 @@ impl Replay {
         Ok(script)
     }
 
+    /// Check whether the selected DSP can accept the scripted inputs.
+    /// This does not execute the guest or predict the outcome of a step.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first incompatible input and its source line.
+    pub fn validate_dsp(&self, mode: DspMode) -> Result<()> {
+        for step in &self.0 {
+            step.action
+                .validate_dsp(mode)
+                .with_context(|| format!("line {} ({})", step.line, step.command))?;
+        }
+        Ok(())
+    }
+
     /// Actions in execution order.
     #[must_use]
     pub fn steps(&self) -> &[Step] {
@@ -157,10 +172,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn desktop_steps_keep_source_positions() -> Result<()> {
+    fn desktop_steps_keep_source_positions() -> Result<(), Box<dyn std::error::Error>> {
         let replay = Replay::desktop("//> Set a label\n\n rename:012:Area #1 \n tap:#")?;
         let [a, b] = replay.steps() else {
-            anyhow::bail!("expected two actions")
+            return Err("expected two actions".into());
         };
         assert_eq!(a.hint(), "Set a label");
         assert_eq!(a.line(), 3);

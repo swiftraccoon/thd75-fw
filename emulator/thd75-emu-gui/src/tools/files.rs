@@ -318,20 +318,17 @@ mod tests {
     fn click(ctx: &Context, manager: &mut Manager, label: &str) -> Result<Option<Action>> {
         use anyhow::Context as _;
         let (output, _) = draw(ctx, manager, vec![]);
-        let pos = output
-            .shapes
-            .iter()
-            .find_map(|shape| {
-                if let egui::Shape::Text(t) = &shape.shape
-                    && t.galley.text() == label
-                {
-                    Some(t.visual_bounding_rect().center())
-                } else {
-                    None
-                }
-            })
-            .with_context(|| format!("missing button {label}"))?;
+        let center = output.shapes.iter().find_map(|shape| {
+            if let egui::Shape::Text(t) = &shape.shape
+                && t.galley.text() == label
+            {
+                Some(t.visual_bounding_rect().center())
+            } else {
+                None
+            }
+        });
         output.drop_without_applying_deltas();
+        let pos = center.with_context(|| format!("missing button {label}"))?;
         let mut result = None;
         for pressed in [true, false] {
             let events = vec![
@@ -351,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn browser_only_transfers_on_explicit_click() -> Result<()> {
+    fn browser_only_transfers_on_explicit_click() -> Result<(), Box<dyn std::error::Error>> {
         let ctx = Context::default();
         let mut manager = Manager::default();
         for expected in [Some(Action::List("/".to_owned())), None] {

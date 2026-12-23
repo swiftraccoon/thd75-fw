@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-    fn remount_preserves_guest_captures() -> Result<()> {
+    fn remount_preserves_guest_captures() -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         for mode in [DspMode::Timeout, DspMode::Reply] {
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-    fn remount_after_enabling_fm() -> Result<()> {
+    fn remount_after_enabling_fm() -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         for (mode, restart) in [(DspMode::Timeout, false), (DspMode::Reply, true)] {

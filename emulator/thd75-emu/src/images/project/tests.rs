@@ -12,7 +12,7 @@ use std::{
 const CYAN: [u8; 3] = [8, 194, 234];
 
 #[test]
-fn reject_invalid_recipes() {
+fn reject_invalid_recipes() -> Result<(), Box<dyn std::error::Error>> {
     for bad in [
         "",
         "theme='000000'",
@@ -32,11 +32,13 @@ fn reject_invalid_recipes() {
         let source = format!("format='{FORMAT}'\n{bad}");
         assert!(Project::parse(&source).is_err(), "accepted {bad}");
     }
+    drop(Project::parse(&format!("format='{FORMAT}'\ncapture=true"))?);
     assert!(Project::parse("format='future'\ncapture=true").is_err());
+    Ok(())
 }
 
 #[test]
-fn portable_recipe_round_trip() -> Result<()> {
+fn portable_recipe_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     let sample = Project {
         theme: Some(CYAN),
         icons: Some(Project::ORANGE),
@@ -64,7 +66,7 @@ fn portable_recipe_round_trip() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn reference_palettes_and_aliases() -> Result<()> {
+fn reference_palettes_and_aliases() -> Result<(), Box<dyn std::error::Error>> {
     let source = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
     let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
     let titles = Project::menu_titles(&source)?;
@@ -149,7 +151,7 @@ fn reference_palettes_and_aliases() -> Result<()> {
 }
 
 #[test]
-fn strict_artwork_glyph_and_pf_fields() -> Result<()> {
+fn strict_artwork_glyph_and_pf_fields() -> Result<(), Box<dyn std::error::Error>> {
     for bad in [
         "artwork.999='aabbcc'",
         "artwork.508='00'",
@@ -188,7 +190,7 @@ fn strict_artwork_glyph_and_pf_fields() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn project_artwork_and_glyphs_render_in_the_guest() -> Result<()> {
+fn project_artwork_and_glyphs_render_in_the_guest() -> Result<(), Box<dyn std::error::Error>> {
     let source = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
     let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
     let stock = Images::load(&source, None)?;
@@ -254,7 +256,8 @@ fn project_artwork_and_glyphs_render_in_the_guest() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn virtual_key_assignments_survive_the_firmware_restart() -> Result<()> {
+fn virtual_key_assignments_survive_the_firmware_restart() -> Result<(), Box<dyn std::error::Error>>
+{
     let source = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
     let mut project = Project::parse(&format!(
         "format='{FORMAT}'\ncapture=true\n[keys]\n940='Screen Capture'\n941='LCD Brightness'\n942='MENU'\n943='UP'\n944='DOWN'"
@@ -279,7 +282,7 @@ fn virtual_key_assignments_survive_the_firmware_restart() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn ocean_startup_reaches_the_first_lcd_flush() -> Result<()> {
+fn ocean_startup_reaches_the_first_lcd_flush() -> Result<(), Box<dyn std::error::Error>> {
     let source = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
     let project = Project::read(Path::new("../projects/ocean.toml"))?;
     let lcd = project.startup_picture(&source)?;
@@ -315,7 +318,7 @@ fn ocean_startup_reaches_the_first_lcd_flush() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn private_manifest_reproduces_the_exact_project() -> Result<()> {
+fn private_manifest_reproduces_the_exact_project() -> Result<(), Box<dyn std::error::Error>> {
     use crate::images::catalog::{bytes, replace};
 
     let source = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
@@ -370,7 +373,7 @@ fn private_manifest_reproduces_the_exact_project() -> Result<()> {
         let data = match change.get("section").and_then(Item::as_str) {
             Some("FIRMWARE") => &mut stock.firmware,
             Some("IMAGE_DATA") => &mut stock.art,
-            _ => anyhow::bail!("unexpected section"),
+            _ => return Err(anyhow::anyhow!("unexpected section").into()),
         };
         let start = usize::try_from(
             change
@@ -397,7 +400,7 @@ fn private_manifest_reproduces_the_exact_project() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn png_import_is_bounded_and_portable() -> Result<()> {
+fn png_import_is_bounded_and_portable() -> Result<(), Box<dyn std::error::Error>> {
     let source = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let path = env::temp_dir().join(format!("thd75-pixels-{}-{nonce}.png", std::process::id()));

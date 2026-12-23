@@ -133,7 +133,7 @@ mod tests {
     use thd75_emu::PanelKey;
 
     #[test]
-    fn replay_keeps_keypad_and_name_characters() -> Result<()> {
+    fn replay_keeps_keypad_and_name_characters() -> Result<(), Box<dyn std::error::Error>> {
         let script = "  // heading\r\n  #  \r\nrename:012:Area #1 \r\n  signal-hz:144012500:128\n";
         assert_eq!(
             parse_script(script)?,

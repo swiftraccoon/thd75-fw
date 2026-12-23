@@ -48,10 +48,10 @@ impl Recording {
             source.profile.is_none() && source.import.is_none() && !source.compare,
             "Record a fresh temporary radio without a restore or comparison."
         );
-        let dsp = if source.dsp == DspMode::Reply {
-            "reply"
-        } else {
-            "timeout"
+        let dsp = match source.dsp {
+            DspMode::Reply => "reply",
+            DspMode::Firmware => "firmware-dsp",
+            DspMode::Timeout => "timeout",
         };
         let boot = if source.boot.is_some() {
             "Boot Program"
@@ -160,8 +160,32 @@ pub(super) fn save_check(app: &mut crate::App, ctx: &eframe::egui::Context) -> R
 mod tests {
     use super::*;
 
+    fn check(
+        condition: bool,
+        message: impl Into<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into().into())
+        }
+    }
+
     #[test]
-    fn preserves_idle_waits_chords_and_trailing_spaces() {
+    fn replay_header_uses_the_selected_dsp() -> Result<(), Box<dyn std::error::Error>> {
+        for mode in ["--reply", "--firmware-dsp", "--timeout"] {
+            let (source, _) =
+                crate::parse(["stock", "--record", mode].into_iter().map(Into::into))?;
+            assert!(
+                Recording::new(&source)?.script.contains(mode),
+                "missing replay flag {mode}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn preserves_idle_waits_chords_and_trailing_spaces() -> Result<(), Box<dyn std::error::Error>> {
         let mut rec = Recording {
             script: String::new(),
             blocked: None,
@@ -173,11 +197,15 @@ mod tests {
             0,
         )));
         rec.append(&Request::Tool(tools::Action::Draft("A: ".into())));
-        assert_eq!(rec.script, "wait:4\nchord:ab:#:0\ntext:A: \n");
+        check(
+            rec.script == "wait:4\nchord:ab:#:0\ntext:A: \n",
+            "wrong recorded script",
+        )?;
         rec.append(&Request::Tool(tools::Action::Refresh));
-        assert!(
+        check(
             rec.blocked.is_some(),
-            "live reload recorded without source data"
-        );
+            "live reload recorded without source data",
+        )?;
+        Ok(())
     }
 }

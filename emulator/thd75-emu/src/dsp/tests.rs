@@ -13,7 +13,36 @@ fn stock(mode: DspMode) -> Result<Radio> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn arm_start_and_scratch_initializer_agree_in_both_modes() -> Result<()> {
+fn handshake_requires_worker_return_and_verified_setup_calls()
+-> Result<(), Box<dyn std::error::Error>> {
+    let path = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
+    let mut data = std::fs::read(path.join("DATA_00E0_0x00E00000.bin"))?;
+    let voice = std::fs::read(path.join("DATA_0160_0x01600000.bin"))?;
+    for offset in [
+        0x97ef0, // first DDR clear kernel
+        0x95af8, // first table setup call
+        0x95b00, // second table setup call
+    ] {
+        let op = data
+            .get_mut(offset..offset + 4)
+            .context("missing DSP instruction")?;
+        let saved: [u8; 4] = (*op).try_into()?;
+        op.fill(0);
+        assert!(
+            interrupt_reply(&data, 0x1180_0000, &voice, &ambe::erased(), Pins::STOCK).is_err(),
+            "accepted damaged startup instruction at {offset:#x}"
+        );
+        data.get_mut(offset..offset + 4)
+            .context("lost DSP instruction")?
+            .copy_from_slice(&saved);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn arm_start_and_scratch_initializer_agree_in_both_modes() -> Result<(), Box<dyn std::error::Error>>
+{
     for mode in [DspMode::Reply, DspMode::Timeout] {
         let radio = stock(mode)?;
         let before = (radio.frame_digest()?, radio.telemetry());
@@ -32,7 +61,7 @@ fn arm_start_and_scratch_initializer_agree_in_both_modes() -> Result<()> {
             "7 DSP task frames  12288 stack bytes  ready mask 0x001f",
             "priority 1  entry=0xc2035ae0  stack=0x11836260+0x0400  saved SP=0x11836618",
             "priority 0  entry=0x11828ce0  stack=0x11838e60+0x0400  saved SP=0x11839218",
-            "4 DSP task handoffs",
+            "7 DSP task handoffs",
             "task 2  priority 4  ready=0x001f  entry=0x1180f420  B15=0x11838258  blocked on 0x1183a200  saved SP=0x11838168",
             "task 4  priority 3  ready=0x000f  entry=0x11825540  B15=0x11838a58  blocked on 0x1183a2b0  saved SP=0x11838988",
             "task 1  priority 2  ready=0x0007  entry=0x11825840  B15=0x11837e58  blocked on 0x1183a258  saved SP=0x11837d70",
@@ -46,11 +75,20 @@ fn arm_start_and_scratch_initializer_agree_in_both_modes() -> Result<()> {
             "AMBE footer  modeled erased NOR  0x80000118=0x01  ready bit clear",
             "DDR mailbox 0x1183a258  two 32-byte posts from 0x11836624 via nodes [0x118394e0, 0x11839508]",
             "task 1  ready=0x0007  types [6, 0]  argument=2  table=0xc2039fd0  entry=0xc2037ea0",
-            "Startup stopped at 0xc2037ea0  B15=0x11837e20",
+            "4 × 512 Q15 values  SHA-256 e99ae7cedd2ed94fdd004f9d64dc6dcab425fd9255df0b57275d861897dd9de1",
+            "18 × 40 cosine window  SHA-256 4aea4da5c7367aa0b345f4c4f8119ae76d4a840bed2d1f34cbdf755651912079",
+            "PINMUX10=0x11441448  DIR01=0x1bfff7d6  OUT_DATA01=0x00000001",
+            "McASP started  2 EDMA passes  20 GPIO serial words  7201238 folded delay groups",
+            "Startup stopped at 0x80008d10  B15=0x11839238  IDLE before the first synthetic frame",
             "vector=0x1183e900  completion callback=0x118283a0  software interrupt=0x118149a0",
-            "6 supplied EDMA completions  countdown [5, 4, 3, 2, 1, 0]  link=0x4400  24 x 6 words from 0x1182cbb8",
+            "6 supplied EDMA completions  countdown [5, 4, 3, 2, 1, 0]  links [4420, 4400, 4420, 4400, 4420, 4400]  24 x 6 words from 0x1182cbb8",
+            "TX links [4460, 4440, 4460, 4440, 4460, 4440]  576 words drained  0 nonzero",
             "firmware reached 0x11814c18  nodes [0x11839280, 0x118392a0]  callbacks [0x80005b20, 0x800069c0]",
-            "stopped at 0x11814c1c  receiver ready under task lock  no publication",
+            "task 2 deferred at 0x11814c1c  four audio calls returned",
+            "audio notification node=0x118392c0  callback=0x80006820",
+            "three messages consumed  two ring entries pending  task 6 restored via IRP",
+            "INT8 publication [80, 80, 00, 01,",
+            "INFO [44, 70, 31, 2e, 30, 31, 2e, 30, 30, 52, 30, 30, 01, 00, 00, 00]",
             "Isolated service call at 0x11814c18",
             "0x80000080  [80, 80, 00, 01, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00]  matches modeled ARM startup packet",
             "CHIPSIG bit 2 set then cleared  0x80000118 unchanged at 0x01  no ARM delivery",
@@ -58,6 +96,7 @@ fn arm_start_and_scratch_initializer_agree_in_both_modes() -> Result<()> {
             "0x80005b20  group=0x00  command=0x90  length=1",
             "0x80005b60  group=0x00  command=0x92  length=2",
             "0x80005560  group=0x01  command=0x90  length=1",
+            "0x80006820  group=0x01  command=0xa0  length=2",
             "0x80006760  group=0x03  command=0x91  length=4",
             "0x80006560  group=0x04  command=0x90  length=1",
             "0x800066a0  group=0x05  command=0x90  length=1",
@@ -115,7 +154,7 @@ fn reject_malformed_startup(radio: &Radio) -> Result<()> {
         let old = slot.to_vec();
         slot.copy_from_slice(&replacement.to_le_bytes());
         assert!(
-            reset::inspect(&changed, 0x1180_0000, &radio.images.data, [255; 32]).is_err(),
+            reset::inspect(&changed, 0x1180_0000, &radio.images.data, &ambe::erased()).is_err(),
             "accepted {offset:#x}"
         );
         changed
@@ -128,7 +167,8 @@ fn reject_malformed_startup(radio: &Radio) -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn all_stock_tones_round_trip_and_select_real_arm_gates() -> Result<()> {
+fn all_stock_tones_round_trip_and_select_real_arm_gates() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut radio = stock(DspMode::Reply)?;
     for index in 0..50_u8 {
         let tenths =
@@ -172,7 +212,8 @@ fn all_stock_tones_round_trip_and_select_real_arm_gates() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn probe_and_tone_model_follow_local_edits_across_reload() -> Result<()> {
+fn probe_and_tone_model_follow_local_edits_across_reload() -> Result<(), Box<dyn std::error::Error>>
+{
     let stock = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
     let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
     let mut images = crate::Images::load(&stock, boot.as_deref())?;
@@ -211,7 +252,7 @@ fn probe_and_tone_model_follow_local_edits_across_reload() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn startup_uses_edited_interrupt_and_task_descriptors() -> Result<()> {
+fn startup_uses_edited_interrupt_and_task_descriptors() -> Result<(), Box<dyn std::error::Error>> {
     let radio = stock(DspMode::Reply)?;
     let mut edited = radio.images.dsp.clone();
     // Event 8 belongs to the separate interrupt experiment. Rerouting
@@ -222,11 +263,11 @@ fn startup_uses_edited_interrupt_and_task_descriptors() -> Result<()> {
         .get_mut(0x3e908..0x3e90c)
         .context("INT8 vector")?
         .fill(0);
-    let rerouted = reset::inspect(&edited, 0x1180_0000, &radio.images.data, [255; 32])?;
+    let rerouted = reset::inspect(&edited, 0x1180_0000, &radio.images.data, &ambe::erased())?;
     let mut report = String::new();
     rerouted.describe(&mut report)?;
     assert!(report.contains("Isolated INT8 experiment skipped  event 8 rerouted"));
-    assert!(report.contains("Startup stopped at 0xc2037ea0"));
+    assert!(report.contains("Startup stopped at 0x80008d10"));
     assert!(report.contains("matches modeled ARM startup packet"));
     assert!(rerouted.progress.interrupt.is_none());
     edited.clone_from(&radio.images.dsp);
@@ -239,7 +280,7 @@ fn startup_uses_edited_interrupt_and_task_descriptors() -> Result<()> {
             .context("missing task")?
             .copy_from_slice(&entry.to_le_bytes());
     }
-    let reset = reset::inspect(&edited, 0x1180_0000, &radio.images.data, [255; 32])?;
+    let reset = reset::inspect(&edited, 0x1180_0000, &radio.images.data, &ambe::erased())?;
     assert_eq!(
         reset.progress.routes,
         [4, 5, 6, 7, 8, 66, 10, 11, 12, 13, 14, 15]
@@ -263,7 +304,8 @@ fn startup_uses_edited_interrupt_and_task_descriptors() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn mailbox_setup_and_isolated_builders_follow_edited_bytes() -> Result<()> {
+fn mailbox_setup_and_isolated_builders_follow_edited_bytes()
+-> Result<(), Box<dyn std::error::Error>> {
     let sections = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
     let mut data = std::fs::read(sections.join("DATA_00E0_0x00E00000.bin"))?;
     let voice = std::fs::read(sections.join("DATA_0160_0x01600000.bin"))?;
@@ -280,30 +322,36 @@ fn mailbox_setup_and_isolated_builders_follow_edited_bytes() -> Result<()> {
     }
     // MVK.L2 1,B5 supplies a nonzero status at the start of the wrapper.
     *data.get_mut(0x423a7).context("status operand")? = 0x26;
-    // Exchange only the two compact MVK operands of the first builder.
-    let replacement = field::<4>(&data, 0x45b6c)?;
-    data.get_mut(0x455ec..0x455f0)
+    // Exchange only the two compact MVK operands of the channel builder.
+    let replacement = field::<4>(&data, 0x455ec)?;
+    data.get_mut(0x45b6c..0x45b70)
         .context("header operands")?
         .copy_from_slice(&replacement);
-    let reset = reset::inspect(&data, 0x1180_0000, &voice, [255; 32])?;
+    let reset = reset::inspect(&data, 0x1180_0000, &voice, &ambe::erased())?;
     assert_eq!(reset.progress.headers, Some([0xa5, 0x6f, 0xcd]));
     let header = reset
         .builders
         .iter()
-        .find(|h| h.pc == 0x8000_55e0)
+        .find(|h| h.pc == 0x8000_5b60)
         .context("missing builder")?;
-    assert_eq!((header.group, header.command, header.length), (0, 0x92, 2));
+    assert_eq!((header.group, header.command, header.length), (0, 0x80, 1));
     let post = reset.progress.post.context("no DSP post")?;
     assert_eq!(post.payload.first(), Some(&1));
     let service = reset.progress.service.context("no DSP service")?;
-    assert_eq!(service.packet.first_chunk(), Some(&[0xe0, 0x92, 0, 2, 1]));
+    assert_eq!(service.packet.first_chunk(), Some(&[0xe0, 0x80, 0, 1, 1]));
     assert_ne!(service.packet, crate::peer::STARTUP_PACKET);
+    let irq = reset
+        .progress
+        .interrupt
+        .context("no interrupt publication")?;
+    assert_eq!(irq.publication.packet, service.packet);
+    assert_eq!(irq.info[12], service.ready);
     // Redirect the wrapper to the status builder without touching the
     // original callback again. Both the ring and the packet must follow.
     data.get_mut(0x44198..0x4419c)
         .context("wrapper pointer")?
         .copy_from_slice(&0x022d_902a_u32.to_le_bytes());
-    let changed = reset::inspect(&data, 0x1180_0000, &voice, [255; 32])?.progress;
+    let changed = reset::inspect(&data, 0x1180_0000, &voice, &ambe::erased())?.progress;
     assert_eq!(changed.post.context("missing post")?.builder, 0x8000_5b20);
     assert_eq!(
         changed

@@ -2,7 +2,7 @@
 
 [Emulator guide](README.md) · [Firmware tests](thd75-emu/src/panel/tests.rs)
 
-Start a temporary V1.03 radio with DSP replies. Use the [desktop controls](README.md#try-the-controls) or run each command below from `emulator/` on a fresh guest.
+Start a temporary V1.03 radio with the default DSP firmware. Use the [desktop controls](README.md#try-the-controls) or run each command below from `emulator/` on a fresh guest.
 
 ## Gestures
 
@@ -13,7 +13,7 @@ Start a temporary V1.03 radio with DSP replies. Use the [desktop controls](READM
 
 ```sh
 emu=./target/release/thd75-emu-cli
-sections=../ref/extracted
+sections="$THD75_SECTIONS"
 "$emu" "$sections" hold:up:125
 "$emu" "$sections" chord:f:up:5
 ```

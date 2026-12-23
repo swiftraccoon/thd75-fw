@@ -330,12 +330,40 @@ fn reset_machine(images: &Images, start: Start, settings: Vec<u8>) -> Result<Cpu
 // Exercise alternate DSP notifications in a disposable guest. Stop at
 // the first sleep task before devices::start would supply a reply. Never
 // pass the guest or its possibly changed settings back to a live profile.
-#[cfg(test)]
-pub(crate) fn waiting_for_dsp(images: &Images, settings: Vec<u8>) -> Result<Cpu<'static>> {
+// Return the CHIPSIG guard so the timeout test can remove it at expiry.
+pub(crate) fn waiting_for_dsp(
+    images: &Images,
+    settings: Vec<u8>,
+) -> Result<(Cpu<'static>, unicorn_engine::UcHookId)> {
+    use std::{cell::Cell, rc::Rc};
+
     let mut cpu = reset_machine(images, Start::Cold, settings)?;
+    // Observe the ARM interrupt controller's indexed enable/disable
+    // writes. IRQ 30 must be armed before task 15 releases the DSP.
+    let armed = Rc::new(Cell::new(false));
+    let enabled = Rc::clone(&armed);
+    let _ = hook(
+        &mut cpu,
+        HookType::MEM_WRITE,
+        0xfffe_e028,
+        0xfffe_e02c,
+        move |cpu, _, address, width, value| {
+            if value == 30 {
+                ensure!(
+                    address == 0xfffe_e028
+                        && width == 4
+                        && current(cpu)? == 15
+                        && num(cpu, 0x01c1_0a3c, 4)? == 3,
+                    "unexpected DSP IRQ 30 enable or disable"
+                );
+                enabled.set(true);
+            }
+            Ok(())
+        },
+    )?;
     // CHIPSIG_CLR at +4 is a different register. A write to CHIPSIG
     // before sampling would be evidence of an initial ARM request.
-    let _ = hook(
+    let guard = hook(
         &mut cpu,
         HookType::MEM_WRITE,
         0x01c1_4174,
@@ -351,11 +379,12 @@ pub(crate) fn waiting_for_dsp(images: &Images, settings: Vec<u8>) -> Result<Cpu<
     scheduler(&mut cpu)?;
     devices::install(&mut cpu, &images.dsp, None)?;
     crate::serial::install(&mut cpu)?;
-    let app = cpu.reg_read(Reg::PC)?;
-    ensure!(current(&cpu)? == 16 && app == 0xc00b_7f58, "expected App");
-    run(&mut cpu, app | 1, 0xc00b_ea1a)?;
-    ensure!(current(&cpu)? == 2, "expected sleep task");
-    Ok(cpu)
+    devices::run_app(&mut cpu, false)?;
+    ensure!(
+        armed.get() && num(&cpu, 0x01c1_0a3c, 4)? == 0x103,
+        "DSP released without IRQ 30"
+    );
+    Ok((cpu, guard))
 }
 
 // V1.03 loads the settings mirror before the App task starts. A new
@@ -446,7 +475,7 @@ fn power_on_with(
     observe: impl FnOnce(&mut Cpu<'_>) -> Result<()>,
 ) -> Result<Cpu<'static>> {
     let factory = start == Start::Factory;
-    let reply = dsp == DspMode::Reply;
+    let reply = dsp != DspMode::Timeout;
     let mut cpu = reset_machine(images, start, settings)?;
     observe(&mut cpu)?;
     let after_reset = cpu.get_data().nor.activity();
@@ -456,10 +485,16 @@ fn power_on_with(
     if reply && !factory {
         crate::serial::install(&mut cpu)?;
     }
-    devices::start(&mut cpu, factory, reply).context("starting peripherals")?;
-    if reply && !factory {
-        crate::serial::activate(&mut cpu)?;
-    }
+    let after_reset = if dsp == DspMode::Firmware && !factory {
+        devices::run_app(&mut cpu, false)?;
+        crate::peer::live::start(&mut cpu, after_reset).context("starting DSP firmware")?
+    } else {
+        devices::start(&mut cpu, factory, reply).context("starting peripherals")?;
+        if reply && !factory {
+            crate::serial::activate(&mut cpu)?;
+        }
+        after_reset
+    };
     let nor = &cpu.get_data().nor;
     ensure!(!nor.is_pending(), "incomplete settings programming");
     if factory {
@@ -519,7 +554,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeater_boot_requires_matching_slots_and_source_record() -> Result<()> {
+    fn repeater_boot_requires_matching_slots_and_source_record()
+    -> Result<(), Box<dyn std::error::Error>> {
         let before = [0; 256];
         let mut after = before;
         let mut records = [0xff; 256];

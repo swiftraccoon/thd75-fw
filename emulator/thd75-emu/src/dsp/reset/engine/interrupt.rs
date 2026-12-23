@@ -1,65 +1,107 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! A separate experiment starting from task 0's resource return. Execute
-//! selected setup blocks, then enter through ISTP and let the DSP choose
-//! the handler, software interrupt and mailbox service. We supply EDMA
-//! completion events and the link register, never the service PC.
+//! Task 0 initializes the audio hardware and exits. Once task 6 sleeps,
+//! schedule one synthetic frame at a time. The DSP dispatches through
+//! ISTP and runs the audio and mailbox handlers before returning to idle.
 
+mod audio;
 mod buffers;
+mod filters;
+mod helpers;
+mod idle;
+mod last;
+mod link;
+pub(crate) use link::Link;
+pub(super) use link::Signal;
+mod middle;
+mod output;
+mod pcm;
+mod processing;
+mod resume;
+mod samples;
+mod stream;
+pub(super) mod tail;
 pub(super) mod vector;
 
 use super::{
-    Cpu,
+    Cpu, Registers, ddr, fetch,
     post::{Post, word},
+    service::Publication,
     tasks,
 };
 use anyhow::{Result, ensure};
+use idle::IDLE;
 
+// Byte address of the 64-bit DSP completion gate.
 const GATE: u32 = 0x1183_4560;
+// Byte address of the 16-bit scheduler lock.
 const LOCK: u32 = 0x1183_a6d4;
+// Byte address of the 32-byte software interrupt record.
 const SWI: u32 = 0x1183_a368;
+// Byte address of the 16-bit software interrupt lock and its ready mask.
 const SWI_LOCK: u32 = 0x1183_a418;
 const SWI_READY: u32 = SWI_LOCK + 4;
+// Byte address of the software interrupt list head.
 const SWI_HEAD: u32 = 0x1183_a3b0;
+// PC after the IDLE instruction where interrupt handlers resume.
+const WAKING: u32 = IDLE + 4;
+// Return PC of the task exit routine.
 const RETURN: u32 = 0x1182_3d00;
+// Byte address of the 20-byte ARM mailbox.
 const ARM_MAILBOX: u32 = 0x8000_0080;
 
 #[derive(Clone, Debug)]
 pub(in crate::dsp) struct Trigger {
+    pub(in crate::dsp) deferred: Deferred,
+    pub(in crate::dsp) publication: Publication,
+    pub(in crate::dsp) info: [u8; 16],
+    pub(in crate::dsp) notification: [u32; 2],
+    pub(in crate::dsp) output: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::dsp) struct Deferred {
     pub(in crate::dsp) groups: u32,
     pub(in crate::dsp) vector: u32,
     pub(in crate::dsp) callback: u32,
     pub(in crate::dsp) countdown: Vec<u8>,
-    pub(in crate::dsp) link: u16,
+    pub(in crate::dsp) links: Vec<u16>,
+    pub(in crate::dsp) tx_links: Vec<u16>,
+    pub(in crate::dsp) nonzero: usize,
+    drained: u32,
     pub(in crate::dsp) source: u32,
     pub(in crate::dsp) nodes: [u32; 2],
     pub(in crate::dsp) builders: [u32; 2],
 }
 
 impl Cpu {
-    // The three blocks initialize counters, build buffer pointers and arm
-    // the callback. The intervening hardware and worker setup is omitted.
-    // Execute the real task epilogue up to, but excluding, its exit handler.
-    fn prepare_completion(&mut self) -> Result<u32> {
-        ensure!(self.pc == 0xc203_5af4, "unexpected DSP completion snapshot");
+    // Follow task 0 through its return, even if INT8 is rerouted.
+    pub(super) fn audio_startup(&mut self) -> Result<()> {
+        ensure!(
+            self.pc == ddr::TABLES_RETURN,
+            "DSP startup tables did not return"
+        );
         self.check_loop_entry()?;
-        self.pc = 0xc203_5b04;
         self.until(0xc203_5b88)?;
         ensure!(
             self.memory.load(GATE, 8)? == 0x0000_ffff_0000_0000,
             "incorrect initial DSP gate"
         );
-        self.pc = 0xc203_5d24;
-        self.until(0xc203_7430)?;
-        self.check_outputs()?;
-        let callback = self.register_completion()?;
+        self.channel_setup()?;
+        self.init_audio()?;
+        self.middle_setup()?;
+        self.until(0xc203_5ba8)?;
+        self.setup_pins()?;
+        self.clear_frames()?;
+        self.configure_channels()?;
+        let callback = self.start_stream()?;
         ensure!(
-            callback == 0x1182_83a0,
-            "unknown DSP completion callback {callback:#010x}"
+            callback == 0x1182_83a0 && self.pc == 0xc203_5e50,
+            "unexpected DSP stream return or callback {callback:#010x}"
         );
-        self.pc = 0xc203_5e50;
         self.until(RETURN)?;
+        self.check_loop_entry()?;
         ensure!(
             self.memory.load(GATE, 8)? == 0x0000_ffff_0000_0001
                 && self.memory.load(LOCK, 2)? == 0
@@ -68,10 +110,11 @@ impl Cpu {
                 && self.regs.read(true, 3)? == RETURN,
             "DSP completion gate was not armed"
         );
-        Ok(callback)
+        self.progress.devices = Some((self.port.pins, self.delay_groups));
+        Ok(())
     }
 
-    // Both calls run with scheduling locked. Check every byte of
+    // All calls run with scheduling locked. Check every byte of
     // the copy from the interrupt stack before that stack is reused.
     fn deferred_post(&mut self, post: &Post, kind: u32) -> Result<()> {
         self.until(0x1182_2700)?;
@@ -103,39 +146,78 @@ impl Cpu {
         Ok(())
     }
 
-    // Until the task lock is released, the scheduler can mark a task
-    // ready but cannot resume it. Inspect both mailbox nodes in order.
-    fn queued(&self, post: &Post) -> Result<([u32; 2], [u32; 2])> {
-        let head = post.mailbox + 0x18;
-        let first = word(&self.memory, head)?;
-        let second = word(&self.memory, head + 4)?;
-        let list =
-            |node: u32| node.is_multiple_of(4) && (0x1180_0000..=0x1183_ffe0).contains(&node);
+    // The task stays locked through the two service posts and the
+    // notification generated by the final audio call. Check both links
+    // at every node and the exact sequence of message types.
+    fn queued<const N: usize>(&self, post: &Post, kinds: [u32; N]) -> Result<([u32; N], [u32; N])> {
         ensure!(
-            list(first)
-                && list(second)
-                && first != second
-                && word(&self.memory, first)? == second
-                && word(&self.memory, first + 4)? == head
-                && word(&self.memory, second)? == head
-                && word(&self.memory, second + 4)? == first
-                && word(&self.memory, first + 8)? == 0
-                && word(&self.memory, second + 8)? == 1,
-            "unexpected deferred DSP messages"
+            word(&self.memory, post.ring)? == post.builder
+                && word(&self.memory, 0x1183_eb6c)? == post.count,
+            "changed DSP ring before startup publication"
         );
-        let builders = [
-            word(&self.memory, first + 12)?,
-            word(&self.memory, second + 12)?,
-        ];
+        self.check_queue(post, kinds)
+    }
+
+    fn check_queue<const N: usize>(
+        &self,
+        post: &Post,
+        kinds: [u32; N],
+    ) -> Result<([u32; N], [u32; N])> {
+        let mut nodes = [0; N];
+        let mut builders = [0; N];
+        self.check_nodes(post, &kinds, &mut nodes, &mut builders)?;
+        Ok((nodes, builders))
+    }
+
+    fn check_nodes(
+        &self,
+        post: &Post,
+        kinds: &[u32],
+        nodes: &mut [u32],
+        builders: &mut [u32],
+    ) -> Result<()> {
+        let ready = self.receiver_ready(post)?;
+        self.check_nodes_ready(post, kinds, nodes, builders, ready)
+    }
+
+    fn check_nodes_ready(
+        &self,
+        post: &Post,
+        kinds: &[u32],
+        nodes: &mut [u32],
+        builders: &mut [u32],
+        ready: u32,
+    ) -> Result<()> {
+        let head = post.mailbox + 0x18;
+        ensure!(
+            kinds.len() == nodes.len() && nodes.len() == builders.len(),
+            "wrong DSP queue size"
+        );
+        let mut previous = head;
+        for ((node, builder), kind) in nodes.iter_mut().zip(builders).zip(kinds.iter().copied()) {
+            *node = word(&self.memory, previous)?;
+            ensure!(
+                *node != head
+                    && (0x1180_0000..=0x1183_ffe0).contains(node)
+                    && (*node).is_multiple_of(4)
+                    && word(&self.memory, *node + 4)? == previous
+                    && word(&self.memory, *node + 8)? == kind,
+                "unexpected deferred DSP message"
+            );
+            *builder = word(&self.memory, *node + 12)?;
+            previous = *node;
+        }
+        ensure!(
+            word(&self.memory, previous)? == head && word(&self.memory, head + 4)? == previous,
+            "incomplete DSP message chain"
+        );
         ensure!(
             self.memory.load(LOCK, 2)? == 1
-                && word(&self.memory, tasks::READY)? == post.ready
-                && word(&self.memory, LOCK + 8)? == 1
-                && word(&self.memory, post.ring)? == post.builder
-                && word(&self.memory, 0x1183_eb6c)? == post.count,
+                && word(&self.memory, tasks::READY)? == ready
+                && word(&self.memory, LOCK + 8)? == 1,
             "DSP did not defer the ready receiver"
         );
-        Ok(([first, second], builders))
+        Ok(())
     }
 
     fn dispatch_completion(&mut self, callback: u32) -> Result<()> {
@@ -177,18 +259,72 @@ impl Cpu {
     }
 
     pub(super) fn trigger(&mut self, post: &Post) -> Result<Trigger> {
-        self.completions(post, 0x4400)
+        let (deferred, interrupted) = self.completions(post, &[0; 144])?;
+        let groups = self.progress.packets;
+        let changes = self.memory.changes.len();
+        ensure!(
+            self.sample_calls()?.is_none(),
+            "unexpected open DSP channel during startup"
+        );
+        let output = self.output_frame()?;
+        ensure!(
+            output == deferred.drained,
+            "DSP overwrote the active TX buffer"
+        );
+        let notification = self.resume_receiver(post, deferred.nodes, &interrupted)?;
+        let publication = self.publish(post, groups, changes, 1)?;
+        let mut info = [0; 16];
+        for (byte, addr) in info.iter_mut().zip(0x8000_010c..) {
+            *byte = u8::try_from(self.memory.load(addr, 1)?)?;
+        }
+        self.resume_interrupted(&interrupted, notification[0])?;
+        self.resume_idle()?;
+        ensure!(
+            self.signals == Some(2)
+                && word(&self.memory, post.ring + 20)? == deferred.builders[0]
+                && word(&self.memory, post.ring + 40)? == notification[1],
+            "DSP lost the pending builder on interrupt return"
+        );
+        Ok(Trigger {
+            deferred,
+            publication,
+            info,
+            notification,
+            output,
+        })
     }
 
-    fn completions(&mut self, post: &Post, link: u16) -> Result<Trigger> {
+    fn enter_service(&mut self) -> Result<()> {
+        self.until(0x1181_4c18)?;
+        self.issue()?;
+        ensure!(
+            self.pc == 0x1182_9940 && self.regs.read(true, 3)? == 0x1181_4c1c,
+            "incorrect interrupt-driven DSP service call"
+        );
+        Ok(())
+    }
+
+    fn completions(&mut self, post: &Post, frame: &[u32; 144]) -> Result<(Deferred, Registers)> {
         let groups = self.progress.packets;
-        let callback = self.prepare_completion()?;
+        let callback = word(&self.memory, 0x1182_c670)?;
+        ensure!(
+            self.pc == IDLE && callback == 0x1182_83a0,
+            "DSP stream not initialized"
+        );
         let start = self.memory.changes.len();
         let mut countdown = Vec::new();
+        let mut links = Vec::new();
+        let mut tx_links = Vec::new();
+        let mut nonzero = 0;
         // V1.03 loads a six into the gate. Follow the guest's branch
         // instead of assuming the sixth event always reaches service.
         for _ in 0..16 {
             let interrupted = self.regs;
+            let transfer = self.transfer_frame(frame)?;
+            let link = transfer.rx_link;
+            links.push(link);
+            tx_links.push(transfer.tx_link);
+            nonzero += transfer.output.iter().filter(|&&value| value != 0).count();
             let vector = self.enter_completion(1, link)?;
             self.dispatch_completion(callback)?;
             self.until(0x1181_4b78)?;
@@ -208,21 +344,17 @@ impl Cpu {
             if gate == 0xff {
                 self.until(0x1181_4d54)?;
                 self.finish_interrupt(&interrupted)?;
+                self.resume_idle()?;
                 continue;
             }
             ensure!(count == 0 && gate == 0, "unexpected DSP countdown exit");
             let source = self.split_samples(link)?;
             self.until(0x8000_3000)?;
-            self.until(0x1181_4c18)?;
-            self.issue()?;
-            ensure!(
-                self.pc == 0x1182_9940 && self.regs.read(true, 3)? == 0x1181_4c1c,
-                "incorrect interrupt-driven DSP service call"
-            );
+            self.enter_service()?;
             self.until(0x8000_4640)?;
             self.deferred_post(post, 1)?;
             self.until(0x1181_4c1c)?;
-            let (nodes, builders) = self.queued(post)?;
+            let (nodes, builders) = self.queued(post, [0, 1])?;
             ensure!(
                 self.completion == Some(Completion::Consumed)
                     && !self
@@ -235,16 +367,22 @@ impl Cpu {
                             || a == 0x8000_0118),
                 "unexpected DSP publication during interrupt"
             );
-            return Ok(Trigger {
-                groups: self.progress.packets - groups,
-                vector,
-                callback,
-                countdown,
-                link,
-                source,
-                nodes,
-                builders,
-            });
+            return Ok((
+                Deferred {
+                    groups: self.progress.packets - groups,
+                    vector,
+                    callback,
+                    countdown,
+                    links,
+                    tx_links,
+                    nonzero,
+                    drained: transfer.source,
+                    source,
+                    nodes,
+                    builders,
+                },
+                interrupted,
+            ));
         }
         anyhow::bail!("DSP service not reached in 16 completions")
     }

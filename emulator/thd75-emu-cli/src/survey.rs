@@ -45,7 +45,7 @@ pub(super) fn validate(o: &Options) -> Result<()> {
                 && o.diff_dir.is_none()
                 && o.boot_input.is_none()
                 && !o.stats
-                && o.dsp == DspMode::Reply,
+                && o.dsp != DspMode::Timeout,
             "--receivers controls the startup inputs, reports and actions"
         );
     }

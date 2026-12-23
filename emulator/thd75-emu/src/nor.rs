@@ -106,15 +106,32 @@ impl Nor {
         }
     }
 
+    // Three program operations create a new directory entry and its page.
+    pub(crate) const fn created_page(&self, before: Activity) -> bool {
+        self.transactions == before.programs + 3
+            && self.bus_writes == before.writes + 141
+            && self.erases == before.erases
+    }
+
     /// Look up logical page 6 in the active settings sector. The first
     /// four pages hold the sector header and one directory word per page.
     pub(crate) fn committed_selection(&self, expected: &[u8]) -> bool {
+        self.committed_page(0x80, 6, expected)
+    }
+
+    pub(crate) fn committed_page(&self, bank: u8, number: u8, expected: &[u8]) -> bool {
+        matches!(self.active_page(bank, number), Ok(Some(page)) if page == expected)
+    }
+
+    // The directory tag identifies a live page even when every byte
+    // in the ARM mirror is still erased.
+    pub(crate) fn active_page(&self, bank: u8, number: u8) -> Result<Option<&[u8; PAGE]>> {
         let mut active = self
             .data
             .as_chunks::<SECTOR_BYTES>()
             .0
             .iter()
-            .filter(|sector| sector.starts_with(&[0x80, 0x3f]))
+            .filter(|sector| sector.starts_with(&[bank, 0x3f]))
             .flat_map(|sector| {
                 sector
                     .as_chunks::<2>()
@@ -123,8 +140,13 @@ impl Nor {
                     .zip(sector.as_chunks::<PAGE>().0)
                     .skip(4)
             })
-            .filter(|(tag, _)| *tag == &[0x3f, 6]);
-        active.next().is_some_and(|(_, page)| page == expected) && active.next().is_none()
+            .filter(|(tag, _)| *tag == &[0x3f, number]);
+        let first = active.next().map(|(_, page)| page);
+        ensure!(
+            active.next().is_none(),
+            "duplicate live settings page {bank:#x}/{number:#x}"
+        );
+        Ok(first)
     }
 
     fn read(&self, offset: u64, width: usize) -> Result<u64> {
@@ -284,8 +306,10 @@ mod tests {
     }
 
     #[test]
-    fn selection_commit_requires_a_unique_active_directory_entry() -> Result<()> {
+    fn selection_commit_requires_a_unique_active_directory_entry()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut nor = Nor::new(&[], vec![0xff; CAPACITY])?;
+        assert_eq!(nor.active_page(0x80, 6)?, None);
         let expected = [0x45; PAGE];
         let sector = nor.data.get_mut(SECTOR_BYTES..).context("second sector")?;
         sector
@@ -308,6 +332,10 @@ mod tests {
             .context("duplicate")?
             .copy_from_slice(&[0x3f, 6]);
         assert!(!nor.committed_selection(&expected), "duplicate page");
+        assert!(
+            nor.active_page(0x80, 6).is_err(),
+            "duplicate treated as absent"
+        );
         *nor.data.get_mut(tag).context("inactive")? = 0x1f;
         assert!(nor.committed_selection(&expected), "retired page");
         *nor.data.get_mut(SECTOR_BYTES).context("sector")? = 0x81;
@@ -316,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn erase_commits_only_the_selected_settings_sector() -> Result<()> {
+    fn erase_commits_only_the_selected_settings_sector() -> Result<(), Box<dyn std::error::Error>> {
         let mut nor = Nor::new(&[], vec![0; CAPACITY])?;
         let sector = SETTINGS + SECTOR;
         prepare_erase(&mut nor)?;
@@ -335,7 +363,8 @@ mod tests {
     }
 
     #[test]
-    fn malformed_erase_cannot_change_data_or_boot_program() -> Result<()> {
+    fn malformed_erase_cannot_change_data_or_boot_program() -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut nor = Nor::new(&vec![0x5a; SECTOR_BYTES], vec![0; CAPACITY])?;
         for (offset, value) in [(0, 0x30), (SETTINGS + 2, 0x30), (0xAAA, 0x10)] {
             prepare_erase(&mut nor)?;
@@ -349,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn rom_and_settings_have_distinct_read_windows() -> Result<()> {
+    fn rom_and_settings_have_distinct_read_windows() -> Result<(), Box<dyn std::error::Error>> {
         let nor = Nor::new(&vec![0x5A; SECTOR_BYTES], vec![0xFF; CAPACITY])?;
         assert_eq!(nor.read(0x40, 2)?, 0x5A5A);
         assert!(nor.read(SECTOR - 1, 2).is_err());
@@ -363,7 +392,8 @@ mod tests {
     }
 
     #[test]
-    fn word_programming_is_sector_local_and_can_only_clear_bits() -> Result<()> {
+    fn word_programming_is_sector_local_and_can_only_clear_bits()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut nor = Nor::new(&[], vec![0xFF; CAPACITY])?;
         let base = SETTINGS + 4 * SECTOR;
         unlock(&mut nor, base)?;
@@ -383,7 +413,8 @@ mod tests {
     }
 
     #[test]
-    fn page_commits_only_after_a_complete_ordered_transfer() -> Result<()> {
+    fn page_commits_only_after_a_complete_ordered_transfer()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut nor = Nor::new(&[], vec![0xFF; CAPACITY])?;
         let start = END - PAGE as u64;
         unlock(&mut nor, 0)?;
@@ -404,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn malformed_transfers_leave_data_unchanged() -> Result<()> {
+    fn malformed_transfers_leave_data_unchanged() -> Result<(), Box<dyn std::error::Error>> {
         let mut nor = Nor::new(&[], vec![0xFF; CAPACITY])?;
         assert!(nor.write(0xAAA, 1, 0xAA).is_err());
         assert!(nor.write(0xAAB, 2, 0xAA).is_err());
@@ -418,7 +449,8 @@ mod tests {
     }
 
     #[test]
-    fn forbidden_transition_in_last_word_rejects_the_entire_page() -> Result<()> {
+    fn forbidden_transition_in_last_word_rejects_the_entire_page()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut nor = Nor::new(&[], vec![0xff; CAPACITY])?;
         let last = SETTINGS + PAGE as u64 - 2;
         nor.program(last, &[0, 0])?;

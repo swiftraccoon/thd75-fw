@@ -58,7 +58,7 @@ impl Radio {
     /// # Errors
     ///
     /// Requires a temporary guest, factory PF1, unlocked idle Home,
-    /// mounted card and DSP reply mode. A failed export, import, restart
+    /// mounted card and DSP service. A failed export, import, restart
     /// or assignment readback leaves the original guest in place.
     pub fn preview_front_capture(&mut self) -> Result<()> {
         self.preview_keys(FRONT_CAPTURE)
@@ -81,7 +81,7 @@ mod tests {
     use std::{env, path::PathBuf};
 
     #[test]
-    fn assignment_changes_only_the_factory_front_slot() -> Result<()> {
+    fn assignment_changes_only_the_factory_front_slot() -> Result<(), Box<dyn std::error::Error>> {
         let mut backup = vec![0xa5; Radio::CONFIG_SIZE];
         let index = HEADER_SIZE + FRONT;
         assert!(
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn only_patched_front_pf1_writes_a_capture() -> Result<()> {
+    fn only_patched_front_pf1_writes_a_capture() -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("stock extraction")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         let mut stock = Radio::open(&dir, boot.as_deref(), None, DspMode::Reply, None)?;

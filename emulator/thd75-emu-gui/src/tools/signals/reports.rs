@@ -191,7 +191,7 @@ impl Manager {
             if ui.button("Back to Lab").clicked() {
                 form.open = false;
             }
-            let _label = ui.strong("Digital reception");
+            let _label = ui.strong("Simulated reports");
             if ui.button("Refresh").clicked() {
                 next = Some(Action::Read);
             }
@@ -275,9 +275,9 @@ impl Manager {
         let _separator = ui.separator();
         if form.kind == Kind::Dstar {
             let _hint = ui.label(
-                "In Lab, choose A or B, queue level 128, then advance 30 ticks. \
-                 Return here to receive. Close Tools to read the call, \
-                 then press Left to dismiss it. Open menu 600 for RX History.",
+                "Simulates a D-STAR report without decoding voice. In Lab, choose A or B, \
+                 queue level 128 and advance 30 ticks. Return here to receive. Close Tools \
+                 to read the call, then press Left to dismiss. Menu 600 shows RX History.",
             );
         } else {
             data.history(ui);
@@ -318,12 +318,24 @@ impl Reply {
 mod tests {
     use super::*;
 
+    fn check(
+        condition: bool,
+        message: impl Into<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into().into())
+        }
+    }
+
     #[test]
-    fn every_report_fits_the_tools_window() {
+    fn every_report_fits_the_tools_window() -> Result<(), Box<dyn std::error::Error>> {
         let ctx = egui::Context::default();
         let mut manager = Manager::default();
         manager.composer.open = true;
         manager.accept(Reply {
+            startup: Some(super::super::SIMULATED),
             telemetry: thd75_emu::Telemetry::default(),
             frequencies: [144_000_000, 430_000_000],
             events: Vec::new(),
@@ -348,22 +360,24 @@ mod tests {
         });
         for (kind, label) in KINDS {
             manager.composer.kind = kind;
+            let mut size = egui::Vec2::ZERO;
             let output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_width(704.0);
                 ui.spacing_mut().item_spacing = egui::vec2(9.0, 9.0);
                 assert_eq!(manager.reports(ui, true), None);
-                let size = ui.min_rect().size();
-                assert!(
-                    size.x <= 705.0 && size.y <= 385.0,
-                    "{label} does not fit Tools {size:?}"
-                );
+                size = ui.min_rect().size();
             });
             output.drop_without_applying_deltas();
+            check(
+                size.x <= 705.0 && size.y <= 385.0,
+                format!("{label} does not fit Tools {size:?}"),
+            )?;
         }
+        Ok(())
     }
 
     #[test]
-    fn all_default_reports_parse_and_replay() -> Result<()> {
+    fn all_default_reports_parse_and_replay() -> Result<(), Box<dyn std::error::Error>> {
         let mut form = Composer::default();
         for (kind, _) in KINDS {
             form.kind = kind;

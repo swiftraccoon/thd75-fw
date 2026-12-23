@@ -301,16 +301,22 @@ mod tests {
     use crate::{Key, MicKey, View};
     use std::{
         env,
+        sync::atomic::{AtomicU64, Ordering},
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    static NEXT_SANDBOX: AtomicU64 = AtomicU64::new(0);
 
     struct Sandbox(PathBuf);
 
     impl Sandbox {
         fn new() -> Result<Self> {
             let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-            let path =
-                env::temp_dir().join(format!("thd75-profile-{}-{nonce}", std::process::id()));
+            let serial = NEXT_SANDBOX.fetch_add(1, Ordering::Relaxed);
+            let path = env::temp_dir().join(format!(
+                "thd75-profile-{}-{nonce}-{serial}",
+                std::process::id()
+            ));
             fs::create_dir(&path)?;
             Ok(Self(path))
         }
@@ -330,7 +336,8 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_reserves_one_writer_and_checks_firmware() -> Result<()> {
+    fn round_trip_reserves_one_writer_and_checks_firmware() -> Result<(), Box<dyn std::error::Error>>
+    {
         let sandbox = Sandbox::new()?;
         let path = sandbox.0.join("named");
         let store = Store::open(&path, [2; 32])?;
@@ -361,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_snapshot_is_never_reset_to_defaults() -> Result<()> {
+    fn invalid_snapshot_is_never_reset_to_defaults() -> Result<(), Box<dyn std::error::Error>> {
         let sandbox = Sandbox::new()?;
         let store = Store::open(&sandbox.0, [0; 32])?;
         let path = sandbox.0.join(SNAPSHOT);
@@ -390,7 +397,8 @@ mod tests {
     }
 
     #[test]
-    fn failed_checkpoint_preserves_the_last_complete_snapshot() -> Result<()> {
+    fn failed_checkpoint_preserves_the_last_complete_snapshot()
+    -> Result<(), Box<dyn std::error::Error>> {
         let sandbox = Sandbox::new()?;
         let store = Store::open(&sandbox.0, [0; 32])?;
         let settings = vec![0; nor::CAPACITY];
@@ -416,7 +424,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn avoids_following_profile_symlinks() -> Result<()> {
+    fn avoids_following_profile_symlinks() -> Result<(), Box<dyn std::error::Error>> {
         use std::os::unix::fs::symlink;
         let sandbox = Sandbox::new()?;
         let target = sandbox.0.join("absent");
@@ -438,7 +446,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn stock_copy_keeps_storage_and_leaves_the_original_independent() -> Result<()> {
+    fn stock_copy_keeps_storage_and_leaves_the_original_independent()
+    -> Result<(), Box<dyn std::error::Error>> {
         let sandbox = Sandbox::new()?;
         let sections = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
@@ -473,7 +482,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn stock_settings_and_sd_survive_a_new_guest() -> Result<()> {
+    fn stock_settings_and_sd_survive_a_new_guest() -> Result<(), Box<dyn std::error::Error>> {
         let sandbox = Sandbox::new()?;
         let mut first = sandbox.open(DspMode::Reply)?;
         let path = sandbox.0.join(SNAPSHOT);
@@ -528,7 +537,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn stock_power_cycle_persists_both_receivers() -> Result<()> {
+    fn stock_power_cycle_persists_both_receivers() -> Result<(), Box<dyn std::error::Error>> {
         let sandbox = Sandbox::new()?;
         let mut first = sandbox.open(DspMode::Reply)?;
         first.tune(145_500)?;
@@ -577,7 +586,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn stock_memory_survives_profile_reopen() -> Result<()> {
+    fn stock_memory_survives_profile_reopen() -> Result<(), Box<dyn std::error::Error>> {
         let sandbox = Sandbox::new()?;
         let mut first = sandbox.open(DspMode::Reply)?;
         assert!(first.recall_memory(12).is_err());
@@ -641,7 +650,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn stock_rotation_retains_fm_and_mic_changes() -> Result<()> {
+    fn stock_rotation_retains_fm_and_mic_changes() -> Result<(), Box<dyn std::error::Error>> {
         let sandbox = Sandbox::new()?;
         for mic in [false, true] {
             let mut radio = sandbox.open(DspMode::Timeout)?;

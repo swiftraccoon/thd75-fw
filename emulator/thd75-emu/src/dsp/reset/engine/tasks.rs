@@ -263,7 +263,8 @@ mod tests {
     }
 
     #[test]
-    fn shared_priority_requires_one_walk_from_the_sentinel() -> Result<()> {
+    fn shared_priority_requires_one_walk_from_the_sentinel()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut memory = fixture()?;
         assert_eq!(inspect(&memory, 2 * SIZE)?.len(), 2);
         // Keep all reciprocal links and the mask valid but remove
@@ -288,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn reject_broken_heads_cycles_and_masks() -> Result<()> {
+    fn reject_broken_heads_cycles_and_masks() -> Result<(), Box<dyn std::error::Error>> {
         for (address, value) in [
             (HEADS, u32::MAX),
             (HEADS + 4, FIRST),
@@ -317,7 +318,8 @@ mod tests {
     }
 
     #[test]
-    fn reject_any_corrupted_stack_byte_or_invalid_entry() -> Result<()> {
+    fn reject_any_corrupted_stack_byte_or_invalid_entry() -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut memory = fixture()?;
         for addr in STACK..STACK + SIZE {
             let byte = memory.load(addr, 1)?;

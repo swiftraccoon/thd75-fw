@@ -15,15 +15,21 @@ impl Cpu {
         move |bits, parallel| {
             let op = fetch(&self.memory.bytes, pc)?;
             let expansion = match pc & !31 {
-                0x1182_8340 => 0x8000,
-                0x8000_2360 => 0x2_0000,
-                0x8000_4140 | 0x8000_4240 => 0x4_0000,
+                0x1181_1c60 => 0x10_0000,
+                0x1181_d0c0 => 0x8_0000,
+                0x1181_f120 | 0x1182_8340 => 0x8000,
+                0x1181_1ce0 | 0x8000_2360 | 0xc203_7ec0 => 0x2_0000,
+                0x1181_e2e0 | 0x1181_e360 | 0x1181_e3e0 | 0x1181_e400 | 0x8000_3f40
+                | 0x8000_4140 | 0x8000_4240 | 0x8000_43c0 | 0x8000_4440 | 0x8000_44c0
+                | 0x8000_4540 | 0x8000_47c0 | 0x8000_48c0 | 0x8000_49c0 | 0xc203_6480 => 0x4_0000,
                 _ => 0,
             };
             ensure!(
                 op.bits == bits
                     && op.parallel == parallel
-                    && op.short == u16::try_from(bits).is_ok()
+                    && op.short
+                        == (!matches!(bits, 0 | 0x2000 | 0x4000 | 0x6000 | 0x8000)
+                            && u16::try_from(bits).is_ok())
                     && op.header & 0x001f_c000 == expansion,
                 "unexpected DSP loop instruction at {pc:#010x}"
             );
@@ -34,15 +40,16 @@ impl Cpu {
 
     // Instructions from different iterations can issue together. Retire
     // pending loads first, then read a single snapshot for the whole cycle.
+    #[inline]
     pub(super) fn shared_packet(&mut self, ops: impl IntoIterator<Item = Op>) -> Result<()> {
         self.retire()?;
-        self.next = self.regs;
+        self.begin_writes();
         self.wait = 0;
         for op in ops {
             self.operation(op)?;
         }
         ensure!(self.wait == 0, "unexpected DSP loop stall");
-        self.regs = self.next;
+        self.commit()?;
         self.clock += 1;
         self.progress.packets += 1;
         Ok(())
@@ -69,7 +76,17 @@ impl Cpu {
             0x8000_2368 => self.regs.read(true, 9)?,
             _ => self.regs.ilc,
         };
-        ensure!(ilc <= 0x1000, "invalid shared DSP loop count");
+        let valid = if self.pc == 0x1182_834c {
+            ilc <= 0x28000
+        } else {
+            ilc <= 0x1000
+        };
+        #[cfg(test)]
+        let valid = self
+            .resource_copy
+            .as_ref()
+            .map_or(valid, |copy| copy.accepts(self.pc, ilc));
+        ensure!(valid, "invalid shared DSP loop count");
         match self.pc {
             0x8000_2010 => self.shared_clear(1, ilc + 4)?,
             0x8000_30d6 => self.shared_clear(3, ilc + 2)?,
@@ -333,7 +350,8 @@ mod tests {
     }
 
     #[test]
-    fn clear_runs_with_zero_ilc_and_saves_the_callers_frame_once() -> Result<()> {
+    fn clear_runs_with_zero_ilc_and_saves_the_callers_frame_once()
+    -> Result<(), Box<dyn std::error::Error>> {
         for ilc in [0, 3] {
             let mut cpu = clear(ilc)?;
             cpu.issue()?;
@@ -384,7 +402,8 @@ mod tests {
     }
 
     #[test]
-    fn record_loop_advances_three_pointers_at_twenty_byte_intervals() -> Result<()> {
+    fn record_loop_advances_three_pointers_at_twenty_byte_intervals()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut cpu = records()?;
         cpu.issue()?;
         assert_eq!(cpu.pc, 0x8000_3102);
@@ -428,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn l2_copy_drains_the_last_byte_before_return() -> Result<()> {
+    fn l2_copy_drains_the_last_byte_before_return() -> Result<(), Box<dyn std::error::Error>> {
         for count in [1, 3, 7, 8] {
             let mut cpu = l2(count)?;
             cpu.issue()?;
@@ -492,7 +511,8 @@ mod tests {
     }
 
     #[test]
-    fn shared_copy_overlaps_the_drain_without_clobbering_live_bytes() -> Result<()> {
+    fn shared_copy_overlaps_the_drain_without_clobbering_live_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
         for ilc in [0, 3, 8] {
             let mut cpu = byte_loop(ilc)?;
             cpu.issue()?;
@@ -555,7 +575,8 @@ mod tests {
     }
 
     #[test]
-    fn five_doublewords_per_block_use_the_supplied_registers() -> Result<()> {
+    fn five_doublewords_per_block_use_the_supplied_registers()
+    -> Result<(), Box<dyn std::error::Error>> {
         for ilc in [0, 2, 49] {
             let mut cpu = blocks(ilc)?;
             cpu.issue()?;
@@ -578,20 +599,116 @@ mod tests {
         Ok(())
     }
 
+    fn wrapper_cpu(entry: u32) -> Result<Cpu> {
+        cpu(
+            entry,
+            0,
+            &[
+                (0, 0x8083_e001),
+                (4, 0x0213_06a7),
+                (8, 0xad67_4737),
+                (12, 0x0392_0726),
+                (16, 0xace7_1955),
+                (20, 0xef04_2ec0),
+                (24, 0xd247_0526),
+                (28, 0x0398_03f4),
+                (32, 0x8218_3697),
+                (36, 0x2c67_252e),
+                (40, 0xa080_0041),
+                (44, 0x0c6e_00c6),
+                (48, 0x60c6_2ce6),
+                (52, 0xed20_3083),
+                (56, 0x02bd_005a),
+                (60, 0x1c66_0c6e),
+                (64, 0xc214_36b7),
+                (68, 0x000c_06a0),
+                (84, 0xe040_0008),
+            ],
+        )
+    }
+
     #[test]
-    fn changed_schedules_or_excessive_counts_stop_before_any_loop_store() -> Result<()> {
-        for (mut cpu, address) in [
-            (clear(0)?, 0x8000_2010),
-            (clear(0)?, 0x8000_2016),
-            (clear(0)?, 0x8000_202a),
-            (records()?, 0x8000_30ec),
-            (records()?, 0x8000_30fc),
-            (records()?, 0x8000_3100),
-            (l2(3)?, 0x1182_8354),
-            (byte_loop(8)?, 0x8000_2344),
-            (blocks(49)?, 0x8000_237e), // DSZ
-            (blocks(49)?, 0x8000_23a4),
-        ] {
+    fn wrapper_packets_check_their_shared_expansion_headers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // The message wrappers at 0x80004448, 0x800044c8 and 0x80004548
+        // use the same SPLOOPW 2 schedule. Only the first fetch packet of
+        // each carries the 0x40000 expansion field; the two following
+        // packets must reject that field.
+        let schedule = [
+            (0x8083_e000, true),
+            (0x06a7, true),
+            (0x0213, true),
+            (0x4737, false),
+            (0xad67, true),
+            (0x0726, true),
+            (0x0392, true),
+            (0x1955, false),
+            (0xace7, true),
+            (0x0526, true),
+            (0xd247, true),
+            (0x0398_03f4, false),
+            (0x8218_3696, true),
+            (0x252e, false),
+            (0x2c67, true),
+            (0xa080_0040, true),
+            (0x00c6, false),
+            (0x0c6e, false),
+            (0x2ce6, true),
+            (0x60c6, true),
+            (0x02bd_005a, false),
+            (0x0c6e, false),
+            (0x1c66, true),
+            (0xc214_36b6, true),
+            (0x000c_06a0, false),
+        ];
+        for entry in [0x8000_4448, 0x8000_44c8, 0x8000_4548] {
+            let cpu = wrapper_cpu(entry)?;
+            let mut take = cpu.loop_schedule();
+            for &(bits, parallel) in &schedule {
+                let _op = take(bits, parallel)?;
+            }
+            // First, second and third packet headers sit at +20, +52 and
+            // +84; their first instructions are schedule entries 0, 9 and 20.
+            for (delta, fail_at) in [(20, 0), (52, 9), (84, 20)] {
+                let mut wrong = cpu.clone();
+                let header = wrong.memory.load(entry + delta, 4)?;
+                wrong.memory.store(entry + delta, 4, header ^ 0x0004_0000)?;
+                let mut take = wrong.loop_schedule();
+                for (index, &(bits, parallel)) in schedule.iter().enumerate() {
+                    let result = take(bits, parallel);
+                    if index == fail_at {
+                        assert!(
+                            result.is_err(),
+                            "accepted changed wrapper expansion at +{delta} from {entry:#010x}"
+                        );
+                        break;
+                    }
+                    let _op = result?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn changed_schedules_or_excessive_counts_stop_before_any_loop_store()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Construct one CPU per edit, including its private memory.
+        type Case = (fn() -> Result<Cpu>, u32);
+        let cases: [Case; 10] = [
+            (|| clear(0), 0x8000_2010),
+            (|| clear(0), 0x8000_2016),
+            (|| clear(0), 0x8000_202a),
+            (records, 0x8000_30ec),
+            (records, 0x8000_30fc),
+            (records, 0x8000_3100),
+            (|| l2(3), 0x1182_8354),
+            (|| byte_loop(8), 0x8000_2344),
+            (|| blocks(49), 0x8000_237e), // DSZ
+            (|| blocks(49), 0x8000_23a4),
+        ];
+        for (build, address) in cases {
+            let mut cpu = build()?;
             let original = cpu.memory.load(address, 2)?;
             cpu.memory.store(address, 2, original ^ 1)?;
             cpu.memory.changes.clear();

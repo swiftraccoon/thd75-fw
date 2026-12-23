@@ -361,7 +361,7 @@ impl Editor {
 
     fn keys(&mut self, ui: &mut Ui) {
         let _tip = ui.label(
-            "Use a temporary radio with DSP replies. Keys are set by virtual backup and restore at launch.",
+            "Use a temporary radio with DSP service. Keys are set by virtual backup and restore at launch.",
         );
         let _capture = ui.checkbox(&mut self.draft.capture, "PF screen capture");
         let _tip = ui.weak("Enable this patch to assign Screen Capture to a front key.");

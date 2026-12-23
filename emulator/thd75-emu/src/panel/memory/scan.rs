@@ -80,7 +80,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires unlocked Home in reply mode. Rejects empty channels, invalid
+    /// Requires unlocked Home with DSP service. Rejects empty channels, invalid
     /// groups and guest selection errors. A failed exit may follow a save.
     pub fn set_memory_group(&mut self, channel: u16, group: u8) -> Result<()> {
         ensure!(group < 30, "memory group must be 0–29");
@@ -93,7 +93,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires unlocked Home in reply mode. Rejects empty channels and
+    /// Requires unlocked Home with DSP service. Rejects empty channels and
     /// guest selection errors. A failed exit may follow a save.
     pub fn set_memory_lockout(&mut self, channel: u16, locked_out: bool) -> Result<()> {
         self.change_property(channel, 2, u8::from(locked_out), 2)
@@ -124,7 +124,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires unlocked Home in reply mode. Rejects invalid slots, groups
+    /// Requires unlocked Home with DSP service. Rejects invalid slots, groups
     /// and unexpected editor states. A failed exit may follow a save.
     pub fn set_group_link(&mut self, slot: u8, group: Option<u8>) -> Result<()> {
         ensure!(group.is_none_or(|g| g < 30), "memory group must be 0–29");
@@ -183,7 +183,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires idle MR at unlocked Home in reply mode. Guest execution may fail.
+    /// Requires idle MR at unlocked Home with DSP service. Guest execution may fail.
     pub fn try_start_group_scan(&mut self) -> Result<bool> {
         self.require_operating()?;
         ensure!(
@@ -227,7 +227,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires unlocked Home in reply mode. Invalid pairs fail before any
+    /// Requires unlocked Home with DSP service. Invalid pairs fail before any
     /// keys are sent. A failed exit can leave a new limit stored.
     pub fn store_program_limit(&mut self, pair: u8, upper: bool) -> Result<()> {
         let slot = lower_slot(pair)? + u16::from(upper);
@@ -260,7 +260,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires a scan at unlocked Home in reply mode. Guest execution or
+    /// Requires a scan at unlocked Home with DSP service. Guest execution or
     /// a scan ending before verification can interrupt the action.
     pub fn scan_direction(&mut self, ascending: bool) -> Result<()> {
         self.require_scan_home()?;

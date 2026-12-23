@@ -1,0 +1,28 @@
+// Stock V1.03, temporary radio, --boot-input 8 --firmware-dsp.
+// Let each configuration reach the receiver before changing it again.
+ab
+tune:162425
+expect:band:B
+expect:hz:162425000
+// DV
+mode
+wait:10
+// AM
+mode
+wait:10
+// LSB
+mode
+wait:10
+// USB
+mode
+wait:10
+// CW
+mode
+wait:10
+// Back to FM
+mode
+wait:10
+expect:view:Home
+expect:band:B
+expect:hz:162425000
+expect:lcd:edc3d300a9b0a6b59d9b4a4ff50a33c7ac8ddb5f2d7ab6b0c691aa350ccd4610

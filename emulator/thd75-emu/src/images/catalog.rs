@@ -178,7 +178,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checked_writes() -> Result<()> {
+    fn checked_writes() -> Result<(), Box<dyn std::error::Error>> {
         let mut buf = [1, 2];
         for (start, old, new) in [
             (2, &[1][..], &[2][..]),
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn verify_both_routes() -> Result<()> {
+    fn verify_both_routes() -> Result<(), Box<dyn std::error::Error>> {
         let source = std::env::var("THD75_SECTIONS")?;
         let boot = std::env::var_os("THD75_BOOT").map(std::path::PathBuf::from);
         for patch in CatalogPatch::ALL {

@@ -22,7 +22,7 @@ pub(in crate::dsp) struct Wait {
 }
 
 impl Cpu {
-    fn switch_task(&mut self, save_to: u32, dp: u32) -> Result<Handoff> {
+    pub(super) fn switch_task(&mut self, save_to: u32, dp: u32) -> Result<Handoff> {
         self.until(0x1182_5d40)?;
         let incoming = self.regs.read(true, 4)?;
         let sp = self.regs.read(true, 15)?;
@@ -63,7 +63,7 @@ impl Cpu {
         })
     }
 
-    fn wait_call(&mut self, index: usize) -> Result<(u32, u32)> {
+    pub(super) fn wait_call(&mut self, index: usize) -> Result<(u32, u32)> {
         self.until(0x1182_1cc0)?;
         let task = self.progress.tasks.get(index).context("missing DSP task")?;
         let result = self.regs.read(true, 4)?;

@@ -174,10 +174,22 @@ mod tests {
 
     #[test]
     #[ignore = "requires THD75_SECTIONS and optionally THD75_BOOT"]
-    fn fit_reproduces_a_guest_frame_without_ignoring_any_pixels() -> Result<()> {
+    fn fit_reproduces_a_guest_frame_without_ignoring_any_pixels()
+    -> Result<(), Box<dyn std::error::Error>> {
+        Ok(fit_guest_frame(DspMode::Reply)?)
+    }
+
+    #[test]
+    #[ignore = "requires THD75_SECTIONS and optionally THD75_BOOT"]
+    fn firmware_dsp_home_match_restores_filter_state_between_trials()
+    -> Result<(), Box<dyn std::error::Error>> {
+        Ok(fit_guest_frame(DspMode::Firmware)?)
+    }
+
+    fn fit_guest_frame(mode: DspMode) -> Result<()> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
-        let mut radio = Radio::open(&dir, boot.as_deref(), None, DspMode::Reply, None)?;
+        let mut radio = Radio::open(&dir, boot.as_deref(), None, mode, None)?;
         let start = radio.snapshot()?;
         radio.set_rtc_time("2026-01-01T23:59:00")?;
         radio.set_battery_sample(120)?;
@@ -190,7 +202,7 @@ mod tests {
         assert_eq!(actions.matches("rtc:").count(), 1);
         assert!(actions.contains("T23:59:00"), "hour and minute both change");
         drop(radio);
-        let mut radio = Radio::open(&dir, boot.as_deref(), None, DspMode::Reply, None)?;
+        let mut radio = Radio::open(&dir, boot.as_deref(), None, mode, None)?;
         let options = crate::parse(
             actions
                 .split_ascii_whitespace()

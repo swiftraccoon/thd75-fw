@@ -128,7 +128,7 @@ impl VirtualBackup {
     /// ```
     ///
     /// # Errors
-    /// Requires unlocked Home, mounted card and DSP replies. Propagates
+    /// Requires unlocked Home, mounted card and DSP service. Propagates
     /// unexpected dialog states, failed restarts or exports, unsupported
     /// settings and disagreement between live records and the new file.
     pub fn round_trip(&self, radio: &mut Radio) -> Result<BackupTrial> {

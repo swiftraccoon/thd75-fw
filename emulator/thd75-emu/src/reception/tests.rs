@@ -15,8 +15,12 @@ fn stock() -> Result<Radio> {
 }
 
 #[test]
-fn modeled_noise_falls_as_signal_rises() {
-    assert_eq!([0, 1, 64, 127, 255].map(noise), [127, 126, 63, 0, 0]);
+fn modeled_noise_falls_as_signal_rises() -> Result<(), Box<dyn std::error::Error>> {
+    let levels = [0, 1, 64, 127, 255].map(noise);
+    let first = levels.first().context("missing noise level")?;
+    assert_eq!(*first, 127, "noise model");
+    assert_eq!(levels, [127, 126, 63, 0, 0], "noise model");
+    Ok(())
 }
 
 fn choose(radio: &mut Radio, code: &str, steps: u8) -> Result<()> {
@@ -31,7 +35,7 @@ fn choose(radio: &mut Radio, code: &str, steps: u8) -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn carrier_resume_uses_the_guest_timer() -> Result<()> {
+fn carrier_resume_uses_the_guest_timer() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     choose(&mut r, "130", 1)?;
     r.set_signal(144_075_000, 128)?;
@@ -55,7 +59,7 @@ fn carrier_resume_uses_the_guest_timer() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn memory_seek_ends_at_the_signaled_channel() -> Result<()> {
+fn memory_seek_ends_at_the_signaled_channel() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     choose(&mut r, "130", 2)?;
     r.store_memory(12)?;
@@ -75,7 +79,8 @@ fn memory_seek_ends_at_the_signaled_channel() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn receiver_inputs_follow_frequencies_and_survive_restart() -> Result<()> {
+fn receiver_inputs_follow_frequencies_and_survive_restart() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut r = stock()?;
     assert!(!r.cpu.get_data().devices.peer.receivers_ready);
     assert_eq!(r.receiver_frequencies()?, [144_000_000, 430_000_000]);
@@ -107,7 +112,7 @@ fn receiver_inputs_follow_frequencies_and_survive_restart() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn priority_checks_band_b_then_restores_control() -> Result<()> {
+fn priority_checks_band_b_then_restores_control() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     assert_eq!(r.priority_frequency_hz()?, None);
     r.tap(PanelKey::Ab)?;
@@ -142,7 +147,8 @@ fn priority_checks_band_b_then_restores_control() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn active_carriers_allow_card_and_capture_after_restart() -> Result<()> {
+fn active_carriers_allow_card_and_capture_after_restart() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut r = stock()?;
     let pf = crate::MicKey::Pf1;
     r.set_signal(144_000_000, 128)?;
@@ -163,7 +169,7 @@ fn active_carriers_allow_card_and_capture_after_restart() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn active_scan_does_not_consume_shortcuts() -> Result<()> {
+fn active_scan_does_not_consume_shortcuts() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     let pf = crate::MicKey::Pf1;
     r.assign_capture(pf)?;
@@ -188,7 +194,7 @@ fn active_scan_does_not_consume_shortcuts() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn mhz_and_call_follow_the_physical_switches() -> Result<()> {
+fn mhz_and_call_follow_the_physical_switches() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     for (key, mode) in [(PanelKey::Star, 3), (PanelKey::Digit(3), 5)] {
         r.hold(key, 101)?;
@@ -202,7 +208,8 @@ fn mhz_and_call_follow_the_physical_switches() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn default_time_resume_moves_b_past_a_continuous_signal() -> Result<()> {
+fn default_time_resume_moves_b_past_a_continuous_signal() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut r = stock()?;
     r.tap(PanelKey::Ab)?;
     r.set_signal(430_150_000, 128)?;
@@ -222,7 +229,7 @@ fn default_time_resume_moves_b_past_a_continuous_signal() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn timed_stations_follow_guest_ticks() -> Result<()> {
+fn timed_stations_follow_guest_ticks() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     let before = r.telemetry().ticks;
     for (delay, hz) in [(0, 1), (1, 0), (u32::MAX, 1)] {
@@ -266,7 +273,7 @@ fn timed_stations_follow_guest_ticks() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn battery_reaches_the_adc_and_menu_922() -> Result<()> {
+fn battery_reaches_the_adc_and_menu_922() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     r.select_menu("922")?;
     r.press(Key::Enter)?;
@@ -291,7 +298,7 @@ fn battery_reaches_the_adc_and_menu_922() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn gps_position_comes_from_the_guest_parser() -> Result<()> {
+fn gps_position_comes_from_the_guest_parser() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     let before = r.rtc_time()?;
     let received = r.telemetry().uart_received;
@@ -318,7 +325,8 @@ fn gps_position_comes_from_the_guest_parser() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn tone_key_changes_the_arms_receive_requests_independently() -> Result<()> {
+fn tone_key_changes_the_arms_receive_requests_independently()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     r.set_signal(144_000_000, 128)?;
     r.set_signal(430_000_000, 128)?;
@@ -338,7 +346,8 @@ fn tone_key_changes_the_arms_receive_requests_independently() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn schedules_rewind_and_cancel_independently_of_active_carriers() -> Result<()> {
+fn schedules_rewind_and_cancel_independently_of_active_carriers()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     r.set_signal(144_000_000, 128)?;
     r.schedule_signal(6, 144_000_000, 0)?;
@@ -358,7 +367,7 @@ fn schedules_rewind_and_cancel_independently_of_active_carriers() -> Result<()> 
 }
 
 #[test]
-fn tone_modes_and_labels_are_unambiguous() -> Result<()> {
+fn tone_modes_and_labels_are_unambiguous() -> Result<(), Box<dyn std::error::Error>> {
     for tone in [Tone::Off, Tone::Ctcss(8), Tone::Dcs(0), Tone::Dcs(255)] {
         assert_eq!(tone.to_string().parse::<Tone>()?, tone);
     }
@@ -376,7 +385,7 @@ fn tone_modes_and_labels_are_unambiguous() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn stations_drive_two_independent_guest_tone_gates() -> Result<()> {
+fn stations_drive_two_independent_guest_tone_gates() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     let tone = PanelKey::Digit(8);
     let mut station = Station {
@@ -429,7 +438,7 @@ fn stations_drive_two_independent_guest_tone_gates() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn route_and_station_rewind_at_the_same_deadline() -> Result<()> {
+fn route_and_station_rewind_at_the_same_deadline() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     let first = Some((40_100_000, -76_200_000));
     let second = Some((40_101_000, -76_200_000));
@@ -476,7 +485,7 @@ fn route_and_station_rewind_at_the_same_deadline() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn station_schedule_is_relative_to_each_receiver() -> Result<()> {
+fn station_schedule_is_relative_to_each_receiver() -> Result<(), Box<dyn std::error::Error>> {
     let mut a = stock()?;
     let mut b = stock()?;
     b.turn(1)?;
@@ -502,7 +511,7 @@ fn station_schedule_is_relative_to_each_receiver() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn aprs_position_reaches_the_station_decoder() -> Result<()> {
+fn aprs_position_reaches_the_station_decoder() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     let list = PanelKey::Digit(5);
     assert!(!r.aprs_ready()?);
@@ -538,7 +547,7 @@ fn aprs_position_reaches_the_station_decoder() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn aprs_reports_update_the_stored_station_list() -> Result<()> {
+fn aprs_reports_update_the_stored_station_list() -> Result<(), Box<dyn std::error::Error>> {
     let mut r = stock()?;
     r.tap(PanelKey::Function)?;
     r.tap(PanelKey::Digit(5))?;
@@ -578,7 +587,7 @@ fn aprs_reports_update_the_stored_station_list() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn aprs_two_receivers_filter_the_same_message_and_ack() -> Result<()> {
+fn aprs_two_receivers_filter_the_same_message_and_ack() -> Result<(), Box<dyn std::error::Error>> {
     let mut a = stock()?;
     let mut b = stock()?;
     a.select_menu("500")?;
@@ -654,7 +663,7 @@ fn aprs_two_receivers_filter_the_same_message_and_ack() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn dstar_direct_calls_reach_both_bands_and_history() -> Result<()> {
+fn dstar_direct_calls_reach_both_bands_and_history() -> Result<(), Box<dyn std::error::Error>> {
     for (band, hz) in [('A', 144_000_000), ('B', 430_000_000)] {
         let mut r = stock()?;
         let report = DstarReport::new(band, "N0CALL", "D75", "Hello from the lab!")?;
@@ -701,7 +710,7 @@ fn dstar_direct_calls_reach_both_bands_and_history() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn dsp_edits_reject_shared_events_before_delivery() -> Result<()> {
+fn dsp_edits_reject_shared_events_before_delivery() -> Result<(), Box<dyn std::error::Error>> {
     // Use a second guest with invalid APRS and DV-close builders.
     // The first, unedited receiver must not get a partial broadcast.
     let mut a = stock()?;

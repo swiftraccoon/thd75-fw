@@ -2,16 +2,22 @@
 name = "thd75-emu-gui"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
-description = "Native TH-D75 firmware menu browser"
 license.workspace = true
 publish.workspace = true
+rust-version.workspace = true
+description = "Native TH-D75 firmware menu browser"
 
 [lints]
 workspace = true
 
 [dependencies]
 anyhow.workspace = true
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+cpal = { version = "0.18.2", default-features = false }
+eframe = { version = "0.37", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
 thd75-emu.workspace = true
 thd75-emu-cli = { path = "../thd75-emu-cli" }

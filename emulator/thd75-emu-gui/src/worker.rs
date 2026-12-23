@@ -125,6 +125,7 @@ impl Guest {
 
 struct Session {
     recording: Option<crate::recording::Recording>,
+    receiver: Option<Box<tools::receiver::Pair>>,
     primary: Guest,
     stock: Option<Guest>,
     step: u64,
@@ -159,6 +160,7 @@ impl Session {
             None
         };
         Ok(Self {
+            receiver: None,
             recording: source
                 .record
                 .then(|| crate::recording::Recording::new(source))
@@ -170,14 +172,13 @@ impl Session {
         })
     }
 
-    // A diagnostic reads the current startup trace without committing a
+    // A diagnostic uses the loaded firmware without committing a
     // profile, recording a replay action or advancing the comparison step.
     // A bad overlay should still leave the stock report available.
-    fn dsp_report(&self) -> String {
+    fn dsp_report(&self, probe: thd75_emu::dsp::Probe) -> String {
         let inspect = |guest: &Guest| {
-            guest
-                .radio
-                .dsp_report()
+            probe
+                .run(&guest.radio)
                 .unwrap_or_else(|error| format!("Report unavailable. {error:#}"))
         };
         self.stock.as_ref().map_or_else(
@@ -198,9 +199,19 @@ impl Session {
         source: &Source,
         output: Option<&Path>,
     ) -> Result<Outcome> {
-        if matches!(request, Request::Tool(tools::Action::DspReport)) {
+        // Never pass a temporary receiver action to Guest::apply. That
+        // path can commit profiles, advance comparisons or record input.
+        if let Request::Tool(tools::Action::DspReceiver(action)) = request {
+            let result = action.run(&mut self.receiver, &self.primary.radio, source);
             return Ok(Outcome {
-                response: Some(Ok(tools::Reply::DspReport(self.dsp_report()))),
+                response: Some(result.map(tools::Reply::DspReceiver)),
+                ..Outcome::default()
+            });
+        }
+        self.receiver = None;
+        if let Request::Tool(tools::Action::DspReport(probe)) = request {
+            return Ok(Outcome {
+                response: Some(Ok(tools::Reply::DspReport(*probe, self.dsp_report(*probe)))),
                 ..Outcome::default()
             });
         }
@@ -313,6 +324,7 @@ impl Session {
             response: outcome.response,
             screen,
             activity: radio.telemetry(),
+            dsp_blocks: radio.dsp_blocks(),
             clock: radio.rtc_time()?,
             keys: KeyState {
                 modes: radio.scan_modes()?,
@@ -320,6 +332,7 @@ impl Session {
                 fm_mode: radio.fm_mode()?,
                 assigned: radio.assigned(MicKey::Pf1)?,
             },
+            pcm: self.primary.radio.drain_dsp_audio(),
             export: outcome.export,
         })
     }

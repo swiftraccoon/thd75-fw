@@ -165,7 +165,7 @@ mod tests {
     use crate::dsp::reset::prefix::Trace;
 
     #[test]
-    fn compact_stndw_uses_eight_bytes_of_displacement() -> Result<()> {
+    fn compact_stndw_uses_eight_bytes_of_displacement() -> Result<(), Box<dyn std::error::Error>> {
         // Isolate the store at 0x80002be0. The destination is four
         // bytes off doubleword alignment and its neighbours must survive.
         let mut cpu = Cpu::start(&vec![0; 0x4_2c00], &Trace::default())?;
@@ -189,7 +189,8 @@ mod tests {
     }
 
     #[test]
-    fn imports_use_sparse_offsets_and_out_of_order_words() -> Result<()> {
+    fn imports_use_sparse_offsets_and_out_of_order_words() -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut data = Memory {
             bytes: vec![0; 0x6_0000],
             changes: Vec::new(),
@@ -236,7 +237,8 @@ mod tests {
     }
 
     #[test]
-    fn responses_preserve_bytes_around_the_partial_stores() -> Result<()> {
+    fn responses_preserve_bytes_around_the_partial_stores() -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut data = Memory {
             bytes: vec![0xad; 0x6_0000],
             changes: Vec::new(),
@@ -264,7 +266,8 @@ mod tests {
     }
 
     #[test]
-    fn both_publication_passes_are_required_even_when_they_agree() -> Result<()> {
+    fn both_publication_passes_are_required_even_when_they_agree()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut cpu = Cpu::start(&vec![0x5c; 0x6_0000], &Trace::default())?;
         cpu.regs.write(true, 15, 0x1183_0000)?;
         cpu.regs.write(true, 13, 0x1122_3344)?;

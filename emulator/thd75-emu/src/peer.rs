@@ -1,8 +1,12 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Modeled DSP events and sample responses for the V1.03 application.
-//! Runtime headers come from isolated calls to the loaded DSP image.
+//! Service the ARM mailbox using the live DSP, a diagnostic bridge or
+//! explicitly modeled responses. The ARM handles its own interrupts.
+
+mod bridge;
+pub(crate) mod live;
+pub use bridge::Receiver;
 
 use anyhow::{Context, Result, ensure};
 use unicorn_engine::{HookType, RegisterARM as Arm, UcHookId};
@@ -38,6 +42,53 @@ const CHANNEL: u32 = 1 << 14;
 // channel-indexed array. Read the guest's copies, not the peer's inputs.
 const ADC: u64 = 0xc23e_41e4;
 
+/// First reply consumed by this ARM guest and its subsequent event 9.
+/// A simulated reply can set the AMBE ready bit without a voice decoder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DspStartupStatus {
+    /// Source of this session's startup reply.
+    pub mode: crate::DspMode,
+    /// First byte of the mailbox payload.
+    pub packet_status: u8,
+    /// AMBE resource status from byte 12 of the ARM's INFO copy.
+    pub ambe_status: u8,
+    /// Prerecorded voice prompt status from byte 13 of the same copy.
+    pub prompt_status: u8,
+    /// Result passed by ARM task 15 to event 9 after the 16 startup samples.
+    pub event_result: u8,
+}
+
+impl DspStartupStatus {
+    /// Bit 7 of the AMBE status. This alone cannot verify D-STAR decoding.
+    #[must_use]
+    pub const fn ambe_ready_bit(self) -> bool {
+        self.ambe_status & 0x80 != 0
+    }
+}
+
+impl std::fmt::Display for DspStartupStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let source = match self.mode {
+            crate::DspMode::Firmware => "firmware",
+            crate::DspMode::Reply => "simulated reply",
+            crate::DspMode::Timeout => "timeout",
+        };
+        write!(
+            f,
+            "DSP startup ({source})  packet {:#04x}  prompts {:#04x}  AMBE {:#04x} (ready bit {})  ARM event 9 = {}",
+            self.packet_status,
+            self.prompt_status,
+            self.ambe_status,
+            if self.ambe_ready_bit() {
+                "set"
+            } else {
+                "clear"
+            },
+            self.event_result
+        )
+    }
+}
+
 /// Samples and transfers describe startup. Mailbox counters keep advancing
 /// after startup and the guest's one-byte sequence numbers wrap at 256.
 #[derive(Clone, Default)]
@@ -53,10 +104,26 @@ pub(crate) struct Peer {
     pub(crate) receiver_samples: Option<[u8; 2]>,
     pub(crate) power: Option<[u8; 3]>,
     cancelled: bool,
-    event_seen: bool,
+    startup: Option<[u8; 3]>,
+    event_result: Option<u8>,
 }
 
 impl crate::Radio {
+    /// Read this guest's startup observation, or `None` in timeout mode.
+    /// Later mailbox traffic and disposable probes leave it unchanged.
+    #[must_use]
+    pub fn dsp_startup_status(&self) -> Option<DspStartupStatus> {
+        let peer = &self.cpu.get_data().devices.peer;
+        let [packet_status, ambe_status, prompt_status] = peer.startup?;
+        Some(DspStartupStatus {
+            mode: self.dsp,
+            packet_status,
+            ambe_status,
+            prompt_status,
+            event_result: peer.event_result?,
+        })
+    }
+
     /// Supply one synthetic group 0, command 0x90 mailbox event with a
     /// one-byte zero status. The guest handles it through IRQ 30. This is
     /// an experimental input. A DSP leaf builds the header on private RAM.
@@ -113,10 +180,10 @@ impl crate::Radio {
     ///
     /// # Errors
     ///
-    /// Requires reply mode without scans or current or scheduled carriers.
+    /// Requires DSP service without scans or current or scheduled carriers.
     /// Interrupt or DMA failure can occur after advancing the guest.
     pub fn receiver_samples(&mut self, a: u8, b: u8) -> Result<()> {
-        ensure!(self.dsp == crate::DspMode::Reply, "DSP reply mode required");
+        ensure!(self.dsp != crate::DspMode::Timeout, "DSP service required");
         let cpu = &mut self.cpu;
         ensure!(
             !crate::reception::active(cpu)? && cpu.get_data().devices.signal_schedule.is_empty(),
@@ -152,9 +219,10 @@ impl crate::Radio {
     }
 
     /// Read the ARM's most recent receive-tone requests in DSP shared
-    /// memory, in band A and B order. Each pair is a raw mode and code.
-    /// V1.03 sets mode 1 for CTCSS and 2 for DCS. Ignore the code when
-    /// mode is zero. These requests do not indicate detection or audio.
+    /// memory, in band A and B order. Each pair contains the mode and
+    /// its table index. V1.03 uses mode 1 for CTCSS and 2 for DCS.
+    /// Ignore the second byte in mode 0. For detection, see
+    /// [the tone gates](Self::tone_matches).
     ///
     /// # Errors
     ///
@@ -182,7 +250,7 @@ impl crate::Radio {
     ///
     /// # Errors
     ///
-    /// Requires reply mode. A failure can follow partially completed DMA.
+    /// Requires DSP service. A failure can follow partially completed DMA.
     pub fn set_battery_sample(&mut self, raw: u8) -> Result<()> {
         let [_, thermistor, dc] = self.cpu.get_data().devices.peer.power.unwrap_or_default();
         self.set_power_inputs(raw, thermistor, dc)
@@ -219,10 +287,10 @@ impl crate::Radio {
     ///
     /// # Errors
     ///
-    /// Requires reply mode. An error may follow partially completed DMA.
+    /// Requires DSP service. An error may follow partially completed DMA.
     pub fn set_power_inputs(&mut self, battery: u8, thermistor: u8, dc: u8) -> Result<()> {
         let inputs = [battery, thermistor, dc];
-        ensure!(self.dsp == crate::DspMode::Reply, "DSP reply mode required");
+        ensure!(self.dsp != crate::DspMode::Timeout, "DSP service required");
         crate::devices::settle(&mut self.cpu)?;
         let peer = &mut self.cpu.get_data_mut().devices.peer;
         peer.power = Some(inputs);
@@ -243,10 +311,11 @@ pub(crate) fn tone_requests(cpu: &Cpu<'_>) -> Result<[(u8, u8); 2]> {
     // 0xC00D5B14 calls 0xC006B692 and 0xC00BE52E to publish this
     // configuration before the zero-length group 4/5 command 0x10.
     let read = |addr| -> Result<(u8, u8)> {
-        Ok((
-            num(cpu, addr, 1)?.try_into()?,
-            num(cpu, addr + 1, 1)?.try_into()?,
-        ))
+        // The DSP reads separate indices at +1 and +2. The CTCSS
+        // byte may retain a nonzero value while DCS is active.
+        let mode = num(cpu, addr, 1)?.try_into()?;
+        let index = if mode == 2 { addr + 2 } else { addr + 1 };
+        Ok((mode, num(cpu, index, 1)?.try_into()?))
     };
     Ok([read(0x8000_0c04)?, read(0x8000_1004)?])
 }
@@ -260,6 +329,10 @@ pub(crate) fn status_packet(cpu: &mut Cpu<'_>, group: u8, status: u8) -> Result<
 /// All DSP runtime reports share a single sequence, including status and
 /// receive notifications. Allow only the fixed payloads modeled here.
 pub(crate) fn report(cpu: &mut Cpu<'_>, group: u8, command: u8, payload: &[u8]) -> Result<()> {
+    ensure!(
+        cpu.get_data().dsp.is_none(),
+        "cannot inject a message from a running DSP"
+    );
     ensure!(
         matches!(
             (group, command, payload),
@@ -362,18 +435,19 @@ fn observe(cpu: &mut Cpu<'_>, event_result: u8) -> Result<Vec<UcHookId>> {
     }
     hooks.push(watch(cpu, 0xc00d_5644, move |cpu| {
         if cpu.reg_read(Arm::R0)? == 9 {
+            let result = u8::try_from(cpu.reg_read(Arm::R1)?)?;
             ensure!(
                 current(cpu)? == 15
-                    && cpu.reg_read(Arm::R1)? == u64::from(event_result)
+                    && result == event_result
                     && cpu.reg_read(Arm::LR)? == 0xc00d_6cff,
                 "unexpected ARM event 9 result"
             );
             let peer = &mut cpu.get_data_mut().devices.peer;
             ensure!(
-                peer.samples == 16 && !peer.event_seen,
+                peer.samples == 16 && peer.event_result.is_none(),
                 "unexpected ARM event 9 timing"
             );
-            peer.event_seen = true;
+            peer.event_result = Some(result);
         }
         Ok(())
     })?);
@@ -480,31 +554,45 @@ fn prepare(cpu: &mut Cpu<'_>, expected: u8) -> Result<Vec<UcHookId>> {
 
 // The guest reads the AMBE status separately from the mailbox. Check its
 // decision both after IRQ 30 and in the later event 9 callback on task 15.
-fn notify(
-    cpu: &mut Cpu<'_>,
-    mut packet: [u8; 20],
-    ambe: u8,
-    expected: u8,
-) -> Result<Vec<UcHookId>> {
+fn notify(cpu: &mut Cpu<'_>, packet: [u8; 20], ambe: u8, expected: u8) -> Result<Vec<UcHookId>> {
     let hooks = prepare(cpu, expected)?;
     cpu.mem_write(INFO + 12, &[ambe])?;
     cpu.mem_write(RX, &packet)?;
+    receive(cpu, packet, expected)?;
+    Ok(hooks)
+}
+
+fn receive(cpu: &mut Cpu<'_>, mut packet: [u8; 20], expected: u8) -> Result<()> {
     deliver(cpu, 30)?;
     packet[0] &= 0x7f;
+    let mut info = [0; 16];
+    cpu.mem_read(0xc23e_581c, &mut info)?;
     ensure!(
         cpu.mem_read_as_vec(RX, 20)? == packet
             && num(cpu, CONTROL, 4)? == 0x00ff_0100
             && num(cpu, STATE, 2)? == 2
             && num(cpu, RESULT, 1)? == u32::from(expected)
-            && cpu.mem_read_as_vec(0xc23e_581c, 16)? == cpu.mem_read_as_vec(INFO, 16)?
+            && cpu.mem_read_as_vec(INFO, 16)? == info
             && cpu.get_data().devices.peer.cancelled,
         "DSP startup response was not consumed"
     );
-    cpu.get_data_mut().devices.peer.replies = 1;
-    Ok(hooks)
+    // Save the consumed values before the DSP reuses the mailbox.
+    let peer = &mut cpu.get_data_mut().devices.peer;
+    peer.startup = Some([packet[4], info[12], info[13]]);
+    peer.replies = 1;
+    Ok(())
 }
 
+const STARTUP_COMMANDS: [u16; 6] = [0x8107, 0x8200, 0x8107, 0x8116, 0x8109, 0x8109];
+
 fn finish_exchange(cpu: &mut Cpu<'_>, hooks: Vec<UcHookId>) -> Result<()> {
+    sample_startup(cpu, hooks)?;
+    drain(cpu, &STARTUP_COMMANDS)
+}
+
+// The last sample wakes task 15 and publishes the first command.
+// The diagnostic and modeled peer differ only in how it gets cleared.
+fn sample_startup(cpu: &mut Cpu<'_>, hooks: Vec<UcHookId>) -> Result<()> {
     for index in 1..=16 {
         deliver(cpu, 76)?;
         complete(cpu, Some(SAMPLE_REQUEST.as_flattened()), 255)?;
@@ -519,29 +607,43 @@ fn finish_exchange(cpu: &mut Cpu<'_>, hooks: Vec<UcHookId>) -> Result<()> {
     let peer = &mut devices.peer;
     peer.transfers = devices.mic.transfers;
     ensure!(
-        peer.transfers == 26 && peer.event_seen,
+        peer.transfers == 26 && peer.event_result.is_some(),
         "ARM did not complete DSP startup"
     );
     for id in hooks {
         cpu.remove_hook(id)?;
     }
-    drain(cpu, &[0x8107, 0x8200, 0x8107, 0x8116, 0x8109, 0x8109])
+    Ok(())
+}
+
+fn drain(cpu: &mut Cpu<'_>, expected: &[u16]) -> Result<()> {
+    drain_with(cpu, expected, |cpu, packet| {
+        cpu.mem_write(TX, &[packet[0] & 0x7f])?;
+        Ok(())
+    })
 }
 
 /// Acknowledge the published packet only after checking the complete mailbox,
 /// sequence number and outstanding guest queue length.
-fn drain(cpu: &mut Cpu<'_>, expected: &[u16]) -> Result<()> {
+fn drain_with(
+    cpu: &mut Cpu<'_>,
+    expected: &[u16],
+    mut clear: impl FnMut(&mut Cpu<'_>, [u8; 20]) -> Result<()>,
+) -> Result<()> {
     for (position, prefix) in expected.iter().enumerate() {
         let mut packet = [0u8; 20];
         packet[..2].copy_from_slice(&prefix.to_be_bytes());
-        packet[2] = u8::try_from(cpu.get_data().devices.peer.sent)?;
+        packet[2] = cpu.get_data().devices.peer.sent.to_le_bytes()[0];
+        // The receiver's 0x8012 command carries a single zero byte.
+        packet[3] = u8::from(*prefix == 0x8012 && packet[2] == 19);
+        let actual = cpu.mem_read_as_vec(TX, 20)?;
+        let busy = num(cpu, BUSY, 1)?;
+        let queued = num(cpu, QUEUE, 2)?;
         ensure!(
-            cpu.mem_read_as_vec(TX, 20)? == packet
-                && num(cpu, BUSY, 1)? == 1
-                && num(cpu, QUEUE, 2)? as usize == expected.len() - position - 1,
-            "unexpected DSP transmission"
+            actual == packet && busy == 1 && queued as usize == expected.len() - position - 1,
+            "unexpected DSP transmission at {position}: expected {packet:02x?}, actual {actual:02x?}, busy {busy}, queued {queued}"
         );
-        cpu.mem_write(TX, &[packet[0] & 0x7f])?;
+        clear(cpu, packet)?;
         deliver(cpu, 29)?;
         cpu.get_data_mut().devices.peer.sent += 1;
     }
@@ -552,8 +654,22 @@ fn drain(cpu: &mut Cpu<'_>, expected: &[u16]) -> Result<()> {
     Ok(())
 }
 
+const MENU_102_SETTING: u64 = 0xc0c0_1002;
+const TICK_8: [u16; 2] = [0x8320, 0x8011];
+const TICK_8_IF_DETECT: [u16; 1] = [0x8320];
+
+// Menu 102 selects the USB output source. AF sends the second tick 8
+// command; IF and Detect do not. Reject any other saved value.
+pub(crate) fn tick_8(cpu: &Cpu<'_>) -> Result<&'static [u16]> {
+    match num(cpu, MENU_102_SETTING, 1)? {
+        0 => Ok(&TICK_8),
+        1 | 2 => Ok(&TICK_8_IF_DETECT),
+        setting => anyhow::bail!("invalid menu 102 setting {setting}"),
+    }
+}
+
 pub(crate) fn after_startup(cpu: &mut Cpu<'_>) -> Result<()> {
-    drain(cpu, &[0x8320, 0x8011])
+    drain(cpu, tick_8(cpu)?)
 }
 
 pub(crate) fn finish(cpu: &Cpu<'_>, wfm_on_b: bool) -> Result<()> {
@@ -562,8 +678,9 @@ pub(crate) fn finish(cpu: &Cpu<'_>, wfm_on_b: bool) -> Result<()> {
     // At tick 110, resuming WFM on band B leaves task 15 in state 7
     // while the broadcast receiver's timer runs, even when A is selected.
     let expected_state = if wfm_on_b { 7 } else { 4 };
+    let expected_sent = STARTUP_COMMANDS.len() + tick_8(cpu)?.len();
     ensure!(
-        cpu.get_data().devices.peer.sent == 8
+        cpu.get_data().devices.peer.sent == u32::try_from(expected_sent)?
             && num(cpu, STATE, 2)? == expected_state
             && pending(cpu)?,
         "incomplete DSP exchange"
@@ -583,6 +700,14 @@ pub(crate) fn pending(cpu: &Cpu<'_>) -> Result<bool> {
 /// Check the 20-byte envelope for one published message. Payloads pass
 /// through without interpretation. IRQ 29 can publish another message.
 pub(crate) fn acknowledge(cpu: &mut Cpu<'_>) -> Result<()> {
+    let (packet, next) = outbound(cpu)?;
+    cpu.mem_write(TX, &[packet[0] & 0x7f])?;
+    deliver_one(cpu, 29)?;
+    cpu.get_data_mut().devices.peer.sent = next;
+    Ok(())
+}
+
+fn outbound(cpu: &Cpu<'_>) -> Result<([u8; 20], u32)> {
     let count = cpu.get_data().devices.peer.sent;
     let next = count
         .checked_add(1)
@@ -600,10 +725,7 @@ pub(crate) fn acknowledge(cpu: &mut Cpu<'_>) -> Result<()> {
             && num(cpu, CONTROL, 1)? == (next.wrapping_add(queued) & 0xff),
         "invalid DSP transmit header"
     );
-    cpu.mem_write(TX, &[group & 0x7f])?;
-    deliver_one(cpu, 29)?;
-    cpu.get_data_mut().devices.peer.sent = next;
-    Ok(())
+    Ok((packet, next))
 }
 
 #[cfg(test)]
@@ -622,8 +744,11 @@ mod tests {
     use crate::{DspMode, Images, Key, Radio, Telemetry, View};
     use unicorn_engine::Prot;
 
+    const HOME: &str = "d6eb1014f27f43d993816603a1783c2d4933ffdce02dd10b94701981878d3f15";
+
     #[test]
-    fn reject_bad_mailboxes_before_clearing_publication() -> Result<()> {
+    fn reject_bad_mailboxes_before_clearing_publication() -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut cpu = create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
         for address in [super::TX, super::CONTROL & !4095, super::QUEUE & !4095] {
             cpu.mem_map(address, 4096, Prot::READ | Prot::WRITE)?;
@@ -652,8 +777,32 @@ mod tests {
     }
 
     #[test]
+    fn tick_8_follows_menu_102_and_rejects_invalid_settings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut cpu = create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
+        cpu.mem_map(0xc0c0_1000, 4096, Prot::READ | Prot::WRITE)?;
+        for (setting, expected) in [
+            (0, &[0x8320, 0x8011][..]),
+            (1, &[0x8320][..]),
+            (2, &[0x8320][..]),
+        ] {
+            cpu.mem_write(super::MENU_102_SETTING, &[setting])?;
+            assert_eq!(super::tick_8(&cpu)?, expected, "setting {setting}");
+        }
+        for setting in [3, 0xff] {
+            cpu.mem_write(super::MENU_102_SETTING, &[setting])?;
+            assert!(
+                super::tick_8(&cpu).is_err(),
+                "accepted menu 102 setting {setting}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-    fn edited_runtime_builder_cannot_publish_a_different_command() -> Result<()> {
+    fn edited_runtime_builder_cannot_publish_a_different_command()
+    -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         let mut images = Images::load(&dir, boot.as_deref())?;
@@ -689,7 +838,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-    fn runtime_mailbox_and_serial_counts() -> Result<()> {
+    fn runtime_mailbox_and_serial_counts() -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         let mut radio = Radio::with_dsp(Images::load(&dir, boot.as_deref())?, DspMode::Reply)?;
@@ -756,7 +905,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-    fn receiver_inputs_drive_independent_meter_rows() -> Result<()> {
+    fn receiver_inputs_drive_independent_meter_rows() -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         let mut radio = Radio::with_dsp(Images::load(&dir, boot.as_deref())?, DspMode::Reply)?;
@@ -790,10 +939,9 @@ mod tests {
 
     #[test]
     #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-    fn startup_reply_and_timeout() -> Result<()> {
+    fn startup_reply_and_timeout() -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
-        let home = "d6eb1014f27f43d993816603a1783c2d4933ffdce02dd10b94701981878d3f15";
         let grid = "959fc596783671f0e0d2135ae2c5bca0ae04fffc379c206a185131aa62a8e394";
         let group = "759f22d7d49c19fa835ac2e1b502f0b531796b8195a25ec31854b4b604d18e70";
         let item = "0a08d716f9323f5e72eab3e744d8fc4f8129de38618037e28020561c57c17063";
@@ -818,14 +966,14 @@ mod tests {
                 digest(&devices.card.disk),
                 "cfb4c0f3e4b5900694c1948c3a08760942001518434bffa0160d36337e07b651"
             );
-            assert_eq!(radio.frame_digest()?, home);
+            assert_eq!(radio.frame_digest()?, HOME);
             for (key, view, code, frame) in [
                 (Key::Menu, View::Grid, None, grid),
                 (Key::Enter, View::Group, Some("10-"), group),
                 (Key::Enter, View::Item, Some("100"), item),
                 (Key::Left, View::Group, Some("10-"), group),
                 (Key::Left, View::Grid, None, grid),
-                (Key::Menu, View::Home, None, home),
+                (Key::Menu, View::Home, None, HOME),
             ] {
                 radio.press(key)?;
                 let screen = radio.screen()?;

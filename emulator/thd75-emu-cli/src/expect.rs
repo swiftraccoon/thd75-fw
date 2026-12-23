@@ -188,7 +188,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reject_bad_expectations_in_preflight() -> Result<()> {
+    fn reject_bad_expectations_in_preflight() -> Result<(), Box<dyn std::error::Error>> {
         for bad in [
             "",
             "menu:10",

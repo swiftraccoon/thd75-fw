@@ -100,7 +100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bound_the_list_before_resolving_guest_addresses() -> Result<()> {
+    fn bound_the_list_before_resolving_guest_addresses() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(slots(&[99, 24, 0, 255, 111])?, [99, 24, 0]);
         assert!(slots(&[100]).is_err(), "out-of-range slot");
         assert!(slots(&[4, 4]).is_err(), "duplicate slot");

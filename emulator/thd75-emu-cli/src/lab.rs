@@ -4,7 +4,7 @@
 //! Local receive schedule and synthetic GPS input.
 
 use anyhow::{Context as _, Result, ensure};
-use thd75_emu::{AprsMessage, AprsReport, DstarReport, Radio, Station};
+use thd75_emu::{AprsMessage, AprsReport, DspMode, DstarReport, Radio, Station};
 
 pub(super) const USAGE: &str =
     "Lab: after:TICKS:HZ:LEVEL  cancel-schedule  battery:RAW  gps:LAT_E6:LON_E6  gps-lost  lab
@@ -215,6 +215,7 @@ impl Action {
             Self::Battery(raw) => radio.set_battery_sample(raw),
             Self::Read => {
                 let t = radio.telemetry();
+                eprintln!("{}", super::startup_status(radio));
                 eprintln!(
                     "Tick {}  ADC battery {}  meters {:?}  UART1 RX {} bytes  DSP 0x90 {:?}",
                     t.ticks,
@@ -228,12 +229,14 @@ impl Action {
                     radio.gps_position()?,
                     radio.dsp_tone_requests()?
                 );
-                eprintln!(
-                    "Tone gates A/B {:?}  APRS ready {}  D-STAR A/B ready {:?}",
-                    radio.tone_matches()?,
-                    radio.aprs_ready()?,
-                    radio.dstar_ready()?
-                );
+                eprintln!("Tone gates A/B {:?}", radio.tone_matches()?);
+                if radio.dsp_mode() == DspMode::Reply {
+                    eprintln!(
+                        "Simulated report injection  APRS ready {}  D-STAR A/B ready {:?}",
+                        radio.aprs_ready()?,
+                        radio.dstar_ready()?
+                    );
+                }
                 for (delay, fix) in radio.gps_schedule() {
                     eprintln!("  +{delay} ticks  GPS {fix:?}");
                 }
@@ -262,7 +265,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inputs_are_validated_before_execution() -> Result<()> {
+    fn inputs_are_validated_before_execution() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
             Action::parse("after:12:144012500:0").transpose()?,
             Some(Action::Schedule(12, 144_012_500, 0))

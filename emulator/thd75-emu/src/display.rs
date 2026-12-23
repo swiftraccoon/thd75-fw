@@ -455,7 +455,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_pixel_order_and_range() -> Result<()> {
+    fn native_pixel_order_and_range() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
             rgb(&[0, 0xf8, 0xe0, 7, 31, 0, 255, 255])?,
             [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]
@@ -465,7 +465,8 @@ mod tests {
     }
 
     #[test]
-    fn opens_only_current_groups() {
+    fn opens_only_current_groups() -> Result<(), Box<dyn std::error::Error>> {
+        drop(rgb(&[0, 0])?);
         assert!(allowed(View::Item, true, Key::Enter));
         assert!(!allowed(View::Item, false, Key::Enter));
         assert!(!allowed(View::Group, false, Key::Enter));
@@ -474,5 +475,6 @@ mod tests {
         assert!(!group_is_open("94-", 3, true));
         assert!(group_is_open("94-", 4, false));
         assert!(!group_is_open("999", 9, true));
+        Ok(())
     }
 }

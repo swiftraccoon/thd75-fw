@@ -163,7 +163,7 @@ impl Setup {
             project: None,
             compare: false,
             paused: false,
-            dsp: DspMode::Reply,
+            dsp: DspMode::default(),
         });
         let mut name = String::new();
         let storage = draft.profile.as_ref().map_or(Storage::Temporary, |path| {
@@ -334,11 +334,12 @@ impl Setup {
         if let Some(guide) = &source.guide {
             if guide.file.is_none() {
                 source.boot_input = 0;
-                source.dsp = DspMode::Reply;
+                source.dsp = guide.default_dsp();
                 source.project = None;
                 source.catalog = None;
                 source.patched = None;
             }
+            guide.validate_dsp(source.dsp)?;
             source.compare = false;
             source.record = false;
             source.profile = None;
@@ -376,8 +377,8 @@ impl Setup {
                 "Confirm the settings restore before starting."
             );
             ensure!(
-                source.dsp == DspMode::Reply,
-                "Restoring settings requires DSP reply mode."
+                source.dsp != DspMode::Timeout,
+                "Restoring settings requires DSP firmware or DSP reply."
             );
             ensure!(import.is_file(), "Choose a local .D75 file.");
             source.prepared = self.backups.selected()?;
@@ -542,15 +543,21 @@ impl Setup {
                 .on_hover_text(
                     "Try 12 or 15 for additional menu titles. Use a separate profile for each input.",
                 ).changed() { self.replace=false; }
-            let _horizontal = ui.horizontal(|ui| {
+            let _horizontal = ui.horizontal_wrapped(|ui| {
                 let _selectable_value =
                     ui.selectable_value(&mut self.draft.dsp, DspMode::Reply, "DSP reply");
+                let _firmware = ui.selectable_value(&mut self.draft.dsp, DspMode::Firmware, "DSP firmware");
                 let _selectable_value =
                     ui.selectable_value(&mut self.draft.dsp, DspMode::Timeout, "DSP timeout");
                 if !self.draft.compare && self.draft.guide.is_none() {
                     let _checkbox = ui.checkbox(&mut self.draft.paused, "Pause automatic ticks");
                 }
             });
+            if self.draft.dsp == DspMode::Firmware {
+                let _note = ui.weak(
+                    "The ARM and DSP run together. Unsupported commands stop execution. Select DSP reply to inject decoded reports.",
+                );
+            }
             let _note = ui.weak(
                 "Use trusted, same-length V1.03 edits. Choose a separate profile for each build.",
             );
@@ -621,8 +628,11 @@ impl Setup {
             if let Some(path) = &guide.file {
                 let _file = ui.label(path.display().to_string());
             } else {
-                let _mode =
-                    ui.weak("Built-in tutorials use stock settings, input 0 and DSP replies.");
+                let _mode = ui.weak(if guide.default_dsp() == DspMode::Reply {
+                    "This guide uses stock settings, input 0 and simulated DSP reports."
+                } else {
+                    "This guide uses stock settings, input 0 and DSP firmware."
+                });
             }
             let _note = ui.colored_label(
                 ACCENT,

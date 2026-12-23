@@ -17,7 +17,8 @@ const ENC2: u32 = 1 << 11;
 impl Radio {
     /// Turn the front-panel encoder. Positive detents increase the VFO
     /// frequency or advance through a list. The guest decides what a turn
-    /// does on the active screen. Each detent advances seven timer ticks.
+    /// does on the active screen. Each detent takes seven timer ticks,
+    /// plus any time needed to wake a sleeping receiver.
     ///
     /// # Errors
     ///
@@ -80,7 +81,41 @@ mod tests {
 
     #[test]
     #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-    fn encoder_and_keypad_share_bank_six() -> Result<()> {
+    fn dial_wakes_the_dsp_before_completing_a_retune() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
+        let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
+        let mut radio = Radio::with_dsp(Images::load(&dir, boot.as_deref())?, DspMode::Firmware)?;
+        radio.set_signal(144_000_000, 128)?;
+        radio.clear_signals()?;
+        // Direct entry can start during the sleep countdown. Keep the
+        // same pre-sleep snapshot to exercise the dial after the post.
+        radio.advance(379)?;
+        assert_eq!(num(&radio.cpu, 0x8000_012c, 1)?, 1);
+        assert_eq!(num(&radio.cpu, 0x8000_0130, 1)?, 0);
+        let pending = radio.snapshot()?;
+        radio.tune(145_500)?;
+        assert_eq!(radio.receiver_frequencies()?, [145_500_000, 430_000_000]);
+        assert_eq!(num(&radio.cpu, 0x8000_0130, 1)?, 0);
+        assert_eq!(num(&radio.cpu, 0x8000_0080, 4)?, 0x0109_9000);
+        radio.rewind(&pending)?;
+        radio.advance(1)?;
+        assert_eq!(num(&radio.cpu, 0x8000_0130, 1)?, 1);
+        let before = radio.telemetry();
+        radio.turn(1)?;
+        let after = radio.telemetry();
+        assert_eq!(after.ticks - before.ticks, 8);
+        assert_eq!(after.dsp_replies - before.dsp_replies, 1);
+        assert_eq!(num(&radio.cpu, 0x8000_0130, 1)?, 0);
+        assert_eq!(num(&radio.cpu, 0x8000_0080, 4)?, 0x0109_9000);
+        assert_eq!(radio.receiver_frequencies()?, [144_012_500, 430_000_000]);
+        radio.set_signal(144_012_500, 128)?;
+        assert_eq!(radio.squelch_open()?, [true, false]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
+    fn encoder_and_keypad_share_bank_six() -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         for mode in [DspMode::Timeout, DspMode::Reply] {

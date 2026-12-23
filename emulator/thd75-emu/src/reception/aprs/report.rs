@@ -4,6 +4,8 @@
 //! Build just the supported, decoded AX.25 UI fixtures. Keep the replay
 //! line alongside each frame so GUI recording preserves the user's input.
 
+#[cfg(test)]
+use super::afsk;
 use crate::Radio;
 use anyhow::{Context as _, Result, ensure};
 use std::{fmt, str::FromStr};
@@ -23,6 +25,36 @@ impl AprsReport {
     pub(super) fn position(source: &str, lat: i32, lon: i32) -> Result<Self> {
         Radio::validate_aprs_source(source)?;
         format!("aprs:{source}:{lat}:{lon}").parse()
+    }
+
+    /// Build the full AX.25 frame (addresses, control, PID, information
+    /// and FCS) for a native Bell 202 waveform.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn ax25_frame(&self) -> Vec<u8> {
+        afsk::with_fcs(&self.packet)
+    }
+
+    /// Modulate a full AX.25 frame into deterministic Bell 202 AFSK
+    /// samples at `sample_rate`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a sample rate that is not a multiple of 1200 or is below 4800.
+    #[cfg(test)]
+    pub(crate) fn bell202(frame: &[u8], sample_rate: u32) -> Result<Vec<i16>> {
+        afsk::bell202(&afsk::ax25_bits(frame), sample_rate)
+    }
+
+    /// Modulate this report's frame into deterministic Bell 202 AFSK
+    /// samples at `sample_rate`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a sample rate that is not a multiple of 1200 or is below 4800.
+    #[cfg(test)]
+    pub(crate) fn afsk(&self, sample_rate: u32) -> Result<Vec<i16>> {
+        Self::bell202(&self.ax25_frame(), sample_rate)
     }
 
     /// Check an individual receiver before delivering a shared report.
@@ -245,7 +277,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn positions_carry_into_the_next_degree() -> Result<()> {
+    fn positions_carry_into_the_next_degree() -> Result<(), Box<dyn std::error::Error>> {
         for source in ["", "lower", "NAME-1", "TOOLONG", "ID:move:0:0"] {
             assert!(AprsReport::position(source, 0, 0).is_err(), "{source}");
         }
@@ -271,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn frame_bytes_and_replay_preserve_user_fields() -> Result<()> {
+    fn frame_bytes_and_replay_preserve_user_fields() -> Result<(), Box<dyn std::error::Error>> {
         for (inputs, info) in [
             (
                 "move:40100000:-76200000:90:12",
@@ -307,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn malformed_fields_are_rejected_before_delivery() {
+    fn malformed_fields_are_rejected_before_delivery() -> Result<(), Box<dyn std::error::Error>> {
         for fields in [
             "move:0:0:361:0",
             "move:0:0:1:1000",
@@ -329,12 +361,9 @@ mod tests {
             "ack:K1ABC:15:extra",
             "message:tooLong:123:test",
         ] {
-            assert!(
-                format!("aprs:N0CALL:{fields}")
-                    .parse::<AprsReport>()
-                    .is_err(),
-                "{fields}"
-            );
+            let parsed = format!("aprs:N0CALL:{fields}").parse::<AprsReport>();
+            let _error = parsed.err().context(format!("accepted {fields}"))?;
         }
+        Ok(())
     }
 }

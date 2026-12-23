@@ -32,7 +32,7 @@ impl crate::Radio {
     ///
     /// # Errors
     ///
-    /// Requires reply mode and a ready, idle controller. Fails if the
+    /// Requires DSP service and a ready, idle controller. Fails if the
     /// guest does not complete the modeled serial negotiation.
     pub fn connect_virtual_peer(&mut self) -> Result<()> {
         let cpu = &mut self.cpu;
@@ -199,7 +199,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires THD75_SECTIONS and optionally THD75_BOOT"]
-    fn virtual_peer_is_explicit_and_ends_on_power_cycle() -> Result<()> {
+    fn virtual_peer_is_explicit_and_ends_on_power_cycle() -> Result<(), Box<dyn std::error::Error>>
+    {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         let mut radio =

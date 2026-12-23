@@ -338,7 +338,7 @@ mod tests {
     use std::{env, path::PathBuf};
 
     #[test]
-    fn validate_clock_before_guest_start() -> Result<()> {
+    fn validate_clock_before_guest_start() -> Result<(), Box<dyn std::error::Error>> {
         for invalid in [
             "1999-12-31T23:59:59",
             "2023-02-29T23:59:59",
@@ -354,12 +354,12 @@ mod tests {
             );
         }
         assert_eq!(Calendar::parse("2026-12-14 13:21:58")?, SEED);
-        Radio::validate_rtc_time("2000-02-29T12:00:00")
+        Ok(Radio::validate_rtc_time("2000-02-29T12:00:00")?)
     }
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn frozen_and_running_dates_survive_restarts() -> Result<()> {
+    fn frozen_and_running_dates_survive_restarts() -> Result<(), Box<dyn std::error::Error>> {
         let stock = PathBuf::from(
             env::var_os("THD75_SECTIONS").ok_or_else(|| anyhow::anyhow!("set THD75_SECTIONS"))?,
         );
@@ -386,7 +386,8 @@ mod tests {
     }
 
     #[test]
-    fn gps_clock_uses_quarter_hours_across_date_boundaries() -> Result<()> {
+    fn gps_clock_uses_quarter_hours_across_date_boundaries()
+    -> Result<(), Box<dyn std::error::Error>> {
         let leap = Calendar {
             year: 24,
             month: 3,
@@ -424,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn calendar_boundaries() {
+    fn calendar_boundaries() -> Result<(), Box<dyn std::error::Error>> {
         for (year, month, day, next) in [
             (0, 2, 28, (0, 2, 29)),
             (24, 2, 29, (24, 3, 1)),
@@ -443,12 +444,15 @@ mod tests {
             assert_eq!(date.next_second(), 3);
             assert_eq!((date.year, date.month, date.day), next);
             assert_eq!((date.hour, date.minute, date.second), (0, 0, 0));
+            let utc = date.utc(56)?;
+            assert_eq!(utc, date, "UTC conversion changed boundary date");
         }
+        Ok(())
     }
 
     #[test]
     #[ignore = "requires V1.03 sections"]
-    fn minute_interrupt_redraws_home() -> Result<()> {
+    fn minute_interrupt_redraws_home() -> Result<(), Box<dyn std::error::Error>> {
         let stock = PathBuf::from(
             env::var_os("THD75_SECTIONS").ok_or_else(|| anyhow::anyhow!("set THD75_SECTIONS"))?,
         );

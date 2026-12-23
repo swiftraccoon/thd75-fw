@@ -140,7 +140,8 @@ mod tests {
     }
 
     #[test]
-    fn each_version_mismatch_stores_status_without_changing_ready() -> Result<()> {
+    fn each_version_mismatch_stores_status_without_changing_ready()
+    -> Result<(), Box<dyn std::error::Error>> {
         for mask in 0..=u8::MAX {
             let mut cpu = cpu(mask)?;
             cpu.issue()?;
@@ -174,7 +175,8 @@ mod tests {
     }
 
     #[test]
-    fn invalid_entry_or_schedule_fails_before_the_first_status_write() -> Result<()> {
+    fn invalid_entry_or_schedule_fails_before_the_first_status_write()
+    -> Result<(), Box<dyn std::error::Error>> {
         for mutation in 0..5 {
             let mut cpu = cpu(0xff)?;
             match mutation {

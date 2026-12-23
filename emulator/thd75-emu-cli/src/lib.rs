@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
+#![doc = include_str!("../README.md")]
+
 //! Headless TH-D75 emulator and local subprocess interface.
 //!
 //! Scripted runs print one digest per display. With `--pipe`, stdout carries
@@ -29,18 +31,18 @@ use std::{
     ffi::OsString,
     fs::File,
     io::{self, BufRead, Read, Write},
-    path::PathBuf,
+    path::{Component, Path, PathBuf},
     process::ExitCode,
 };
 
 use anyhow::{Context, Result, bail, ensure};
 use thd75_emu::{
-    BackupSelection, CatalogPatch, DspMode, HEIGHT, Key, MicKey, PanelKey, Project, Radio, Screen,
-    View, WIDTH,
+    BackupSelection, CatalogPatch, DspMode, HEIGHT, Key, MicKey, PanelKey, Project, PttState,
+    Radio, Screen, View, WIDTH,
 };
 
 const USAGE: &str =
-    "Usage: thd75-emu-cli <sections-dir|updater.exe> [--boot <file>] [--reply | --timeout] [options] [actions...]
+    "Usage: thd75-emu-cli <sections-dir|updater.exe> [--boot <file>] [--reply | --firmware-dsp | --timeout] [options] [actions...]
        thd75-emu-cli --compare-surveys <previous> <current> --diff-dir <new>
 Navigation: menu up down left right enter back select:101 save cancel
 Text: select:903 enter text:Hello save menu
@@ -60,7 +62,7 @@ Development: inspect snapshot rewind refresh-edits (temporary radio)
   --sd-put <host-path> <file>  Import onto a --profile card
   --menus            List the guest menu catalog after the last action
 Session: frame wait:TICKS reload power-cycle remount fm-on fm-off
-Peripheral inputs: dsp-status[:BYTE] samples:A:B uart0:HEX uart1:HEX
+Peripheral inputs: dsp-status[:BYTE] samples:A:B uart0:HEX uart1:HEX ptt:down ptt:up
   --clock           Advance the guest RTC with timer ticks
   --catalog <name>  Preview orange-on-black or pf-screen-capture in memory
   --compare-catalog <name>   Compare a preview against stock, exit 2 on differences
@@ -84,14 +86,17 @@ Peripheral inputs: dsp-status[:BYTE] samples:A:B uart0:HEX uart1:HEX
   --patched <dir>   Test local replacement sections against a verified stock base
   --profile <dir>   Keep guest settings and SD contents between launches
   --copy-profile <new>  Copy committed settings and SD contents after actions
-  --stats           Print final peripheral counters to stderr
+  --stats           Print final peripheral counters and DSP startup status to stderr
   --png <new-file>  Write the final display as a PNG
   --bmp <new-file>  Assign virtual Mic PF1 before actions and capture the final LCD via the guest
   --pipe            Serve one interactive session over standard input and output
 Back closes a list or the grid, and cancels an editor. Use tap:enter for raw ENT at Home.
 Hold defaults to 120 guest ticks. Turn uses signed detents.
 Omit actions and output files with --pipe. An invalid action ends the session.
-Without --boot the emulator starts at application reset. The default models DSP replies. Use --timeout for a DSP startup timeout.";
+Without --boot the emulator starts at application reset.
+The default --firmware-dsp runs the loaded DSP alongside the ARM. Use signal to model a carrier.
+Use --reply for modeled reports, tone detection and --monitor-* or --timeout for a startup timeout.
+The survey and batch backup tools use modeled replies.";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Action {
@@ -124,6 +129,7 @@ enum Action {
     Inspect,
     Uart(u8, Vec<u8>),
     PowerCycle,
+    Ptt(PttState),
     Tune(u32),
     Store(u16),
     StorePriority,
@@ -178,6 +184,30 @@ fn uart_bytes(value: &str) -> Result<Vec<u8>> {
 }
 
 impl Action {
+    fn validate_dsp(&self, mode: DspMode) -> Result<()> {
+        if matches!(self, Self::Ptt(_)) {
+            ensure!(mode == DspMode::Firmware, "ptt requires --firmware-dsp");
+        }
+        if mode == DspMode::Reply {
+            return Ok(());
+        }
+        let name = match self {
+            Self::DspStatus(_) => "dsp-status",
+            Self::Lab(lab::Action::Aprs(_)) => "aprs",
+            Self::Lab(lab::Action::Dstar(_)) => "dstar",
+            Self::Lab(lab::Action::Station(_, station)) if station.tone != thd75_emu::Tone::Off => {
+                "station with a tone"
+            }
+            Self::Dsp(dsp::Action::Receive(_, _, input)) => match input {
+                dsp::Input::Ctcss(_) => "tone-hz",
+                dsp::Input::Dcs(_) => "dcs",
+                dsp::Input::Wave(_) => "audio",
+            },
+            _ => return Ok(()),
+        };
+        bail!("{name} requires --reply for simulated DSP input")
+    }
+
     fn chord(value: &str) -> Result<Self> {
         let (first, rest) = value
             .split_once(':')
@@ -247,6 +277,11 @@ impl Action {
                     Self::Samples(a.parse()?, b.parse()?)
                 }
                 "uart0" | "uart1" => Self::Uart(u8::from(op == "uart1"), uart_bytes(value)?),
+                "ptt" => Self::Ptt(match value {
+                    "down" => PttState::Down,
+                    "up" => PttState::Up,
+                    _ => bail!("expected ptt:down or ptt:up"),
+                }),
                 "tap" => Self::Tap(value.parse()?),
                 "hold" => {
                     let (key, ticks) = value.split_once(':').unwrap_or((value, "120"));
@@ -308,6 +343,8 @@ impl Action {
     }
 
     fn apply(self, radio: &mut Radio, session: &mut Session<'_>) -> Result<()> {
+        // Pipe commands and GUI replays bypass scripted option validation.
+        self.validate_dsp(radio.dsp_mode())?;
         match self {
             Self::Expect(check) => {
                 return check
@@ -346,6 +383,7 @@ impl Action {
             Self::Inspect => session::inspect(radio),
             Self::Uart(port, bytes) => radio.uart_receive(port, &bytes),
             Self::PowerCycle => radio.power_cycle(),
+            Self::Ptt(state) => radio.set_ptt(state),
             Self::Tune(khz) => radio.tune(khz),
             Self::StorePriority => radio.store_priority(),
             Self::Store(channel) => radio.store_memory(channel),
@@ -416,7 +454,7 @@ struct Options {
     actions: Vec<Action>,
 }
 
-fn card_path(p: &std::path::Path) -> Result<String> {
+fn card_path(p: &Path) -> Result<String> {
     let name = p.to_str().context("invalid virtual card path")?;
     ensure!(
         name.starts_with('/'),
@@ -425,7 +463,7 @@ fn card_path(p: &std::path::Path) -> Result<String> {
     Ok(name.to_owned())
 }
 
-fn boot_input(path: &std::path::Path) -> Result<u8> {
+fn boot_input(path: &Path) -> Result<u8> {
     let value = path
         .to_str()
         .context("expected boot input")?
@@ -434,18 +472,19 @@ fn boot_input(path: &std::path::Path) -> Result<u8> {
     Ok(value)
 }
 
+fn path_argument(args: &mut impl Iterator<Item = OsString>, name: &str) -> Result<PathBuf> {
+    args.next()
+        .filter(|p| !p.is_empty() && !p.to_string_lossy().starts_with('-'))
+        .map(PathBuf::from)
+        .with_context(|| format!("missing path after {name}"))
+}
+
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Options> {
     let mut options = Options::default();
     let mut dsp = None;
     while let Some(arg) = args.next() {
         let name = arg.to_str().context("expected a key or option")?;
-        let mut path = || -> Result<PathBuf> {
-            let value = args
-                .next()
-                .filter(|p| !p.is_empty() && !p.to_string_lossy().starts_with('-'))
-                .with_context(|| format!("missing path after {name}"))?;
-            Ok(value.into())
-        };
+        let mut path = || path_argument(&mut args, name);
         match name {
             "--receivers" if options.receivers.is_none() => options.receivers = Some(path()?),
             "--survey" if options.survey.is_none() => options.survey = Some(path()?),
@@ -490,7 +529,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Options> {
             }
             "--menus" if options.output == Output::Frames => options.output = Output::Menus,
             "--replay" => session::read_script(&path()?, &mut options.actions)?,
-            "--monitor-wav" | "--monitor-dv" | "--monitor-archive" => {
+            "--dsp-wav" | "--dsp-wav-normalized" => options
+                .actions
+                .push(Action::Dsp(dsp::Action::wave(name, &path()?, path()?)?)),
+            "--monitor-wav" | "--monitor-dv" | "--monitor-archive" | "--dsp-audio" => {
                 options
                     .actions
                     .push(Action::Dsp(dsp::Action::monitor(name, path)?));
@@ -522,12 +564,19 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Options> {
             "--png" if options.png.is_none() => options.png = Some(path()?),
             "--bmp" if options.bmp.is_none() => options.bmp = Some(path()?),
             "--reply" if dsp.is_none() => dsp = Some(DspMode::Reply),
+            "--firmware-dsp" if dsp.is_none() => dsp = Some(DspMode::Firmware),
             "--timeout" if dsp.is_none() => dsp = Some(DspMode::Timeout),
             "--pipe" if options.output == Output::Frames => options.output = Output::Pipe,
             _ => options.actions.push(Action::parse(name)?),
         }
     }
-    options.dsp = dsp.unwrap_or(DspMode::Reply);
+    // These separate tools have fixed fixtures. Select their peer before
+    // validation. Never retry a failed firmware session in another mode.
+    if options.survey.is_some() || options.backups.is_some() {
+        options.dsp = dsp.unwrap_or(DspMode::Reply);
+    } else {
+        options.dsp = dsp.unwrap_or_default();
+    }
     validate(&options)?;
     Ok(options)
 }
@@ -543,18 +592,66 @@ impl Options {
                 self.compare,
                 Some(Candidate::Catalog(CatalogPatch::ScreenCapture))
             ) || matches!(&self.compare,Some(Candidate::Project(p)) if p.contains(CatalogPatch::ScreenCapture)))
-                && self.dsp == DspMode::Reply,
-            "prepare-pf1 requires a PF capture comparison with DSP replies"
+                && self.dsp != DspMode::Timeout,
+            "prepare-pf1 requires a PF capture comparison with DSP service"
         );
         Ok(())
     }
+}
+
+/// Normalize a path for collision checks without creating or modifying it.
+pub(crate) fn normalized_path(path: &Path) -> Result<PathBuf> {
+    if let Ok(canonical) = path.canonicalize() {
+        return Ok(canonical);
+    }
+    let absolute =
+        std::path::absolute(path).with_context(|| format!("resolve path {}", path.display()))?;
+    let mut resolved = PathBuf::new();
+    let mut components = absolute.components();
+    let mut remaining = Vec::new();
+    while let Some(component) = components.next() {
+        let mut candidate = resolved.clone();
+        candidate.push(component.as_os_str());
+        if matches!(component, Component::Prefix(_) | Component::RootDir) {
+            resolved = candidate;
+        } else if let Ok(canonical) = candidate.canonicalize() {
+            resolved = canonical;
+        } else {
+            remaining.push(component);
+            remaining.extend(components);
+            break;
+        }
+    }
+    let mut normalized = resolved;
+    for component in remaining {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() && normalized.as_os_str().is_empty() {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    Ok(normalized)
+}
+
+/// Whether two paths name the same location after normalization.
+pub(crate) fn same_path(first: &Path, second: &Path) -> Result<bool> {
+    Ok(normalized_path(first)? == normalized_path(second)?)
+}
+
+/// Whether an optional path names the same location as a required path.
+pub(crate) fn same_optional(first: Option<&Path>, second: &Path) -> Result<bool> {
+    first.map_or(Ok(false), |first| same_path(first, second))
 }
 
 fn validate_sd(options: &Options) -> Result<()> {
     if let Some(sd) = &options.sd {
         if let Some(host) = sd.host_output() {
             ensure!(
-                options.profile.as_deref() != Some(host),
+                !same_optional(options.profile.as_deref(), host)?,
                 "output conflicts with profile directory"
             );
         }
@@ -581,7 +678,7 @@ fn validate_check(options: &Options) -> Result<()> {
     if options.check_config.is_some() {
         ensure!(
             options.copy_profile.is_none()
-                && options.dsp == DspMode::Reply
+                && options.dsp != DspMode::Timeout
                 && options.output != Output::Pipe
                 && !options.stats
                 && options.output != Output::Menus
@@ -606,8 +703,8 @@ fn validate(options: &Options) -> Result<()> {
     dsp::validate(options)?;
     ensure!(
         !options.match_home
-            || (options.reference.is_some() && options.dsp == DspMode::Reply && !options.clock),
-        "use --match-home with --reference-bmp, DSP replies and a frozen clock"
+            || (options.reference.is_some() && options.dsp != DspMode::Timeout && !options.clock),
+        "use --match-home with --reference-bmp, DSP service and a frozen clock"
     );
     ensure!(
         options.project.is_none() || options.catalog.is_none(),
@@ -628,15 +725,16 @@ fn validate(options: &Options) -> Result<()> {
         ensure!(
             options.output != Output::Pipe
                 && options.compare.is_none()
-                && options.profile.as_ref() != Some(target)
-                && options.export.as_ref() != Some(target)
-                && options.png.as_ref() != Some(target)
-                && options.bmp.as_ref() != Some(target),
+                && !same_optional(options.profile.as_deref(), target)?
+                && !same_optional(options.export.as_deref(), target)?
+                && !same_optional(options.png.as_deref(), target)?
+                && !same_optional(options.bmp.as_deref(), target)?,
             "use --copy-profile with a single scripted radio and a new directory"
         );
     }
     validate_check(options)?;
     for item in &options.actions {
+        item.validate_dsp(options.dsp)?;
         if matches!(item, Action::Snapshot | Action::Rewind | Action::Refresh) {
             ensure!(
                 options.profile.is_none(),
@@ -659,10 +757,17 @@ fn validate(options: &Options) -> Result<()> {
             || (options.actions.is_empty() && options.png.is_none() && options.bmp.is_none()),
         "use --pipe without actions or output files"
     );
-    ensure!(
-        options.png.is_none() || options.bmp != options.png,
-        "choose different PNG and BMP paths"
-    );
+    if let (Some(png), Some(bmp)) = (&options.png, &options.bmp) {
+        ensure!(!same_path(png, bmp)?, "choose different PNG and BMP paths");
+    }
+    if let Some(profile) = &options.profile {
+        ensure!(
+            !same_optional(options.png.as_deref(), profile)?
+                && !same_optional(options.bmp.as_deref(), profile)?
+                && !same_optional(options.export.as_deref(), profile)?,
+            "choose a profile path different from output files"
+        );
+    }
     ensure!(
         options.diff_dir.is_none() || options.compare.is_some() || options.reference.is_some(),
         "--diff-dir requires --compare or --reference-bmp"
@@ -680,14 +785,16 @@ fn validate(options: &Options) -> Result<()> {
         ensure!(
             options.output != Output::Pipe
                 && options.compare.is_none()
-                && options.dsp == DspMode::Reply,
-            "use configuration files with a single scripted guest in reply mode"
+                && options.dsp != DspMode::Timeout,
+            "use configuration files with a single scripted guest with DSP service"
         );
-        ensure!(
-            options.export.is_none()
-                || (options.export != options.png && options.export != options.bmp),
-            "choose different paths for config and screenshots"
-        );
+        if let Some(export) = &options.export {
+            ensure!(
+                !same_optional(options.png.as_deref(), export)?
+                    && !same_optional(options.bmp.as_deref(), export)?,
+                "choose different paths for config and screenshots"
+            );
+        }
     }
     Ok(())
 }
@@ -708,9 +815,19 @@ fn encode_rgb(rgb: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// Create each export independently. Cleanup after a failed write is best effort.
-fn save(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+fn save(path: &Path, bytes: &[u8]) -> Result<()> {
+    save_with(path, false, |file| Ok(file.write_all(bytes)?))
+}
+
+// Streaming exports can fail in guest execution as well as in file IO.
+// Remove only the new file created here, after closing the writer.
+fn save_with(
+    path: &Path,
+    read_back: bool,
+    write: impl FnOnce(&mut File) -> Result<()>,
+) -> Result<()> {
     let mut options = File::options();
-    let _ = options.write(true).create_new(true);
+    let _ = options.read(read_back).write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -719,7 +836,7 @@ fn save(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     let mut file = options
         .open(path)
         .with_context(|| format!("create new file {}", path.display()))?;
-    if let Err(e) = file.write_all(bytes) {
+    if let Err(e) = write(&mut file) {
         drop(file);
         drop(std::fs::remove_file(path));
         return Err(e).with_context(|| format!("write {}", path.display()));
@@ -789,7 +906,7 @@ fn serve(
     }
 }
 
-fn open(source: &std::path::Path, options: &Options, input: u8) -> Result<Radio> {
+fn open(source: &Path, options: &Options, input: u8) -> Result<Radio> {
     match (options.project.as_ref(), options.catalog) {
         (Some(project), _) => project.open(
             source,
@@ -937,9 +1054,32 @@ pub fn run() -> Result<ExitCode> {
         session::menus(&radio)?;
     }
     if options.stats {
-        eprintln!("{:?}  RTC {}", radio.telemetry(), radio.rtc_time()?);
+        eprintln!("{}", statistics(&radio)?);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn statistics(radio: &Radio) -> Result<String> {
+    Ok(format!(
+        "{:?}  RTC {}  {}{}",
+        radio.telemetry(),
+        radio.rtc_time()?,
+        startup_status(radio),
+        block_status(radio)
+    ))
+}
+
+fn startup_status(radio: &Radio) -> String {
+    radio.dsp_startup_status().map_or_else(
+        || "DSP startup (timeout)  no reply".to_owned(),
+        |status| status.to_string(),
+    )
+}
+
+fn block_status(radio: &Radio) -> String {
+    radio
+        .dsp_blocks()
+        .map_or_else(String::new, |n| format!("  DSP block {n}"))
 }
 
 fn script(radio: &mut Radio, options: &Options, session: &mut Session<'_>) -> Result<()> {
@@ -958,6 +1098,7 @@ fn script(radio: &mut Radio, options: &Options, session: &mut Session<'_>) -> Re
         options.boot_input.unwrap_or_default(),
         match options.dsp {
             DspMode::Reply => "synthetic-reply",
+            DspMode::Firmware => "firmware",
             DspMode::Timeout => "timeout",
         }
     );
@@ -1027,10 +1168,11 @@ fn report(radio: &Radio) -> Result<()> {
         )
     };
     println!(
-        "{:<6}  {:3}  {}{operating}{reception}",
+        "{:<6}  {:3}  {}{operating}{reception}{}",
         view_name(screen.state),
         screen.code.as_deref().unwrap_or("-"),
-        radio.frame_digest()?
+        radio.frame_digest()?,
+        block_status(radio)
     );
     Ok(())
 }
@@ -1044,7 +1186,8 @@ mod tests {
     }
 
     #[test]
-    fn project_pf1_setup_requires_an_unassigned_front_key() -> Result<()> {
+    fn project_pf1_setup_requires_an_unassigned_front_key() -> Result<(), Box<dyn std::error::Error>>
+    {
         let message = options(&[
             "--compare-project",
             "../projects/capture.toml",
@@ -1058,7 +1201,8 @@ mod tests {
     }
 
     #[test]
-    fn reject_missing_paths_and_conflicts() {
+    fn reject_missing_paths_and_conflicts() -> Result<(), Box<dyn std::error::Error>> {
+        let _baseline = options(&["--timeout"])?;
         for args in [
             &["--png", "--reply"][..],
             &["--boot"],
@@ -1137,16 +1281,21 @@ mod tests {
             &["clear:-1"],
             &["--reply", "--reply"],
             &["--timeout", "--reply"],
+            &["--firmware-dsp", "--reply"],
+            &["--timeout", "--firmware-dsp"],
+            &["--firmware-dsp", "--firmware-dsp"],
+            &["--timeout", "--export-config", "test.D75"],
             &["--pipe", "menu"],
             &["--bmp", "test", "--png", "test"],
             &["--png", "test", "--pipe"],
         ] {
             assert!(options(args).is_err(), "unexpectedly accepted {args:?}");
         }
+        Ok(())
     }
 
     #[test]
-    fn keypad_message_arguments() -> Result<()> {
+    fn keypad_message_arguments() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
             Action::parse("message:Test 1")?,
             Action::Message("Test 1".to_owned())
@@ -1160,7 +1309,59 @@ mod tests {
     }
 
     #[test]
-    fn panel_and_profile_arguments() -> Result<()> {
+    fn firmware_dsp_session_arguments() -> Result<(), Box<dyn std::error::Error>> {
+        for args in [
+            &[
+                "--profile",
+                "demo",
+                "--patched",
+                "theme",
+                "tap:up",
+                "wait:5",
+            ][..],
+            &[
+                "--compare",
+                "edits",
+                "signal:144000:128",
+                "snapshot",
+                "rewind",
+            ],
+            &[
+                "--compare-project",
+                "../projects/ocean.toml",
+                "clear-signals",
+            ],
+            &["samples:128:0", "power-input:100:120:0", "uart0:FF"],
+        ] {
+            assert_eq!(options(args)?.dsp, DspMode::Firmware);
+            let mut session = vec!["--firmware-dsp"];
+            session.extend_from_slice(args);
+            assert_eq!(options(&session)?.dsp, DspMode::Firmware);
+        }
+        for name in [
+            "dsp-status:1",
+            "tone-hz:144000000:128:885",
+            "dcs:144000000:128:023",
+            "audio:144000000:128:test.wav",
+            "station:2:144000000:128:c8:Blue Ridge",
+            "dstar:A:N0CALL:D75:Audio check",
+            "aprs:N0CALL:1:1",
+        ] {
+            assert!(
+                options(&[name]).is_err(),
+                "implicit modeled reply for {name}"
+            );
+            let _allowed = options(&["--reply", name])?;
+            let error = options(&[name, "--firmware-dsp"])
+                .err()
+                .context("accepted a simulated report")?;
+            assert!(error.to_string().contains("--reply"), "{error}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn panel_and_profile_arguments() -> Result<(), Box<dyn std::error::Error>> {
         let input = options(&[
             "--profile",
             "demo",
@@ -1180,7 +1381,7 @@ mod tests {
             options(&["tune:145500", "store:012", "recall:012"])?.actions,
             [Action::Tune(145_500), Action::Store(12), Action::Recall(12)]
         );
-        assert_eq!(input.dsp, DspMode::Reply);
+        assert_eq!(input.dsp, DspMode::Firmware);
         assert_eq!(options(&["--timeout"])?.dsp, DspMode::Timeout);
         assert_eq!(input.profile, Some("demo".into()));
         assert_eq!(input.patched, Some("theme".into()));
@@ -1202,7 +1403,7 @@ mod tests {
     }
 
     #[test]
-    fn insert_replay_in_command_order() -> Result<()> {
+    fn insert_replay_in_command_order() -> Result<(), Box<dyn std::error::Error>> {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../scenarios/band-scan.txt");
         let args = options(&["frame", "--replay", path, "inspect"])?;
         assert!(matches!(
@@ -1221,8 +1422,9 @@ mod tests {
     }
 
     #[test]
-    fn peripheral_inputs() -> Result<()> {
+    fn peripheral_inputs() -> Result<(), Box<dyn std::error::Error>> {
         let options = options(&[
+            "--reply",
             "--clock",
             "--compare",
             "theme",
@@ -1248,7 +1450,84 @@ mod tests {
     }
 
     #[test]
-    fn back_obeys_the_current_view() -> Result<()> {
+    fn ptt_requires_firmware_dsp() -> Result<(), Box<dyn std::error::Error>> {
+        let parsed = options(&["--firmware-dsp", "ptt:down", "ptt:up"])?;
+        assert_eq!(
+            parsed.actions,
+            [Action::Ptt(PttState::Down), Action::Ptt(PttState::Up)]
+        );
+        assert!(Action::parse("ptt:side").is_err());
+        assert!(options(&["--reply", "ptt:down"]).is_err());
+        assert!(options(&["--reply", "ptt:up"]).is_err());
+        assert!(options(&["--timeout", "ptt:down"]).is_err());
+        assert!(options(&["--timeout", "ptt:up"]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn output_path_aliases_are_rejected() -> Result<(), Box<dyn std::error::Error>> {
+        for args in [
+            &["--dsp-wav", "hit=32", "out.wav", "--png", "./out.wav"][..],
+            &["--dsp-wav", "hit=32", "out.wav", "--profile", "./out.wav"],
+            &[
+                "--dsp-wav",
+                "hit=32",
+                "out.wav",
+                "--export-config",
+                "./out.wav",
+            ],
+            &[
+                "--dsp-wav",
+                "hit=32",
+                "out.wav",
+                "--copy-profile",
+                "./out.wav",
+            ],
+            &["--dsp-wav", "hit=32", "a/../out.wav", "--png", "out.wav"],
+            &[
+                "--dsp-wav",
+                "hit=32",
+                "out.wav",
+                "--dsp-wav",
+                "hit=32",
+                "./out.wav",
+            ],
+            &["--png", "out.png", "--bmp", "./out.png"],
+            &["--export-config", "out.d75", "--png", "./out.d75"],
+            &["--export-config", "out.d75", "--bmp", "./out.d75"],
+            &["--copy-profile", "out", "--profile", "./out"],
+            &["--copy-profile", "out", "--export-config", "./out"],
+            &["--copy-profile", "out", "--png", "./out"],
+            &["--copy-profile", "out", "--bmp", "./out"],
+            &["--profile", "out", "--png", "./out"],
+            &["--profile", "out", "--bmp", "./out"],
+            &["--profile", "out", "--export-config", "./out"],
+            &["--sd-get", "/foo", "saved", "--profile", "./saved"],
+            &["--firmware-dsp", "--dsp-audio", "A", "./in.wav", "in.wav"],
+            &[
+                "--reply",
+                "--monitor-wav",
+                "A:144000000:128",
+                "./in.wav",
+                "in.wav",
+            ],
+            &[
+                "--reply",
+                "--monitor-archive",
+                "dstar:A:LAB::Test",
+                "data.ambe",
+                "clip.wav",
+                "./data.ambe",
+            ],
+        ] {
+            assert!(options(args).is_err(), "accepted alias {args:?}");
+        }
+        let _valid = options(&["--profile", "./demo", "--png", "out.png"])?;
+        Ok(())
+    }
+
+    #[test]
+    fn back_obeys_the_current_view() -> Result<(), Box<dyn std::error::Error>> {
         let input = options(&["menu", "back", "left"])?;
         assert_eq!(
             input.actions,
@@ -1266,7 +1545,7 @@ mod tests {
     }
 
     #[test]
-    fn pipe_consumes_one_bounded_line_at_a_time() -> Result<()> {
+    fn pipe_consumes_one_bounded_line_at_a_time() -> Result<(), Box<dyn std::error::Error>> {
         let commands = format!("frame{}\nback\nrename:012:A B \r\nquit\n", " ".repeat(58));
         let mut input = commands.as_bytes();
         assert_eq!(read_action(&mut input)?, Some(Action::Frame));
@@ -1293,7 +1572,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_only_new_files() -> Result<()> {
+    fn writes_only_new_files() -> Result<(), Box<dyn std::error::Error>> {
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -1301,7 +1580,7 @@ mod tests {
         File::create_new(&path)?.write_all(b"original")?;
         let result = save(&path, b"replacement");
         let contents = std::fs::read(&path);
-        std::fs::remove_file(path)?;
+        std::fs::remove_file(&path)?;
         assert_eq!(
             result
                 .err()
@@ -1311,6 +1590,12 @@ mod tests {
             Some(io::ErrorKind::AlreadyExists)
         );
         assert_eq!(contents?, b"original");
+        let result = save_with(&path, true, |file| {
+            file.write_all(b"partial")?;
+            bail!("failed guest step");
+        });
+        assert!(result.is_err(), "accepted a failed export");
+        assert!(!path.try_exists()?, "unfinished output was retained");
         Ok(())
     }
 }

@@ -108,7 +108,7 @@ fn check(images: &Images, selector: u8) -> Result<Pages> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn reset_translations_and_high_irq_vector() -> Result<()> {
+fn reset_translations_and_high_irq_vector() -> Result<(), Box<dyn std::error::Error>> {
     let dir = env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?;
     let images = Images::load(Path::new(&dir), None)?;
     let common = check(&images, 0)?;

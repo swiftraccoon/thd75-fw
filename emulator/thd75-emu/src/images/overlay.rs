@@ -149,7 +149,10 @@ mod tests {
                 "thd75-sections-{}-{nonce}-{index}",
                 std::process::id()
             ));
+            #[cfg(unix)]
             let mut builder = fs::DirBuilder::new();
+            #[cfg(not(unix))]
+            let builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {
                 use std::os::unix::fs::DirBuilderExt;
@@ -181,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn boot_input_separates_profiles() -> Result<()> {
+    fn boot_input_separates_profiles() -> Result<(), Box<dyn std::error::Error>> {
         let images = synthetic();
         assert_eq!(images.boot_input(), 0);
         assert_eq!(
@@ -208,7 +211,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_empty_identical_unknown_and_malformed_sections() -> Result<()> {
+    fn rejects_empty_identical_unknown_and_malformed_sections()
+    -> Result<(), Box<dyn std::error::Error>> {
         let edits = Directory::new()?;
         let mut images = synthetic();
         assert!(images.overlay(&edits.0).is_err());
@@ -231,7 +235,8 @@ mod tests {
     }
 
     #[test]
-    fn version_field_is_the_only_editable_part_of_the_header() -> Result<()> {
+    fn version_field_is_the_only_editable_part_of_the_header()
+    -> Result<(), Box<dyn std::error::Error>> {
         let stock = synthetic().firmware;
         for offset in [
             0, 0x40, 0x62, 0x9f, 0xa0, 0xbf, 0xc0, 0xc8, 0xd0, 0x1ff, 0x200,
@@ -248,7 +253,8 @@ mod tests {
     }
 
     #[test]
-    fn patched_sections_update_both_boot_paths_and_profile_identity() -> Result<()> {
+    fn patched_sections_update_both_boot_paths_and_profile_identity()
+    -> Result<(), Box<dyn std::error::Error>> {
         let edits = Directory::new()?;
         let mut images = synthetic();
         let mut installed = images.firmware.clone();
@@ -294,7 +300,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn patched_label_reaches_the_guest_lcd() -> Result<()> {
+    fn patched_label_reaches_the_guest_lcd() -> Result<(), Box<dyn std::error::Error>> {
         let stock = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         let edits = Directory::new()?;

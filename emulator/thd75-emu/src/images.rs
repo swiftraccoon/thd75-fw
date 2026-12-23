@@ -250,16 +250,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn digest_uses_lowercase_and_leading_zeroes() {
+    fn digest_uses_lowercase_and_leading_zeroes() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(hex(&[0, 1, 10, 15, 16, 255]), "00010a0f10ff");
         assert_eq!(
             digest(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let expected = include_bytes!("../Cargo.toml");
+        drop(load(&path, expected.len(), &digest(expected))?);
+        Ok(())
     }
 
     #[test]
-    fn refuses_short_long_and_wrong_images() -> Result<()> {
+    fn refuses_short_long_and_wrong_images() -> Result<(), Box<dyn std::error::Error>> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let expected = include_bytes!("../Cargo.toml");
         let hash = digest(expected);

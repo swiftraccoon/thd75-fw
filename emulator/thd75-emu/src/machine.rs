@@ -20,8 +20,10 @@ pub(crate) struct State {
     pub(crate) devices: Devices,
     pub(crate) display: Display,
     pub(crate) output: crate::serial::Output,
+    pub(crate) dsp: Option<Box<crate::peer::live::Session>>,
     pub(crate) resets: Vec<u32>,
     pub(crate) delays: u64,
+    pub(crate) remaining_bytes: u32,
     // A saved Unicorn context belongs to exactly one live engine. A token
     // avoids relying on native handles, which can be reused after reset.
     pub(crate) generation: std::rc::Rc<()>,
@@ -38,13 +40,29 @@ pub(crate) fn create(nor: Nor) -> Result<Cpu<'static>> {
             devices: Devices::default(),
             display: Display::default(),
             output: crate::serial::Output::default(),
+            dsp: None,
             resets: Vec::new(),
             delays: 0,
+            remaining_bytes: 0,
             generation: std::rc::Rc::new(()),
             fault: None,
         },
     )?;
     cpu.ctl_set_cpu_model(ArmCpuModel::Model_926 as i32)?;
+    // Charge a whole translation block at entry. Unicorn's instruction
+    // counter otherwise calls a code hook on every ARM and Thumb opcode.
+    // Every encoding is at least two bytes, including a self-branch.
+    let _ = cpu.add_block_hook(1, 0, |cpu, pc, size| {
+        let remaining = &mut cpu.get_data_mut().remaining_bytes;
+        if let Some(left) = remaining.checked_sub(size.max(2)) {
+            *remaining = left;
+        } else {
+            fail(
+                cpu,
+                anyhow::anyhow!("guest execution budget exhausted at {pc:#010x}"),
+            );
+        }
+    })?;
     Ok(cpu)
 }
 
@@ -104,6 +122,9 @@ pub(crate) fn watch(
     addr: u64,
     mut f: impl FnMut(&mut Cpu<'_>) -> Result<()> + 'static,
 ) -> Result<UcHookId> {
+    // Translated code can predate a new observer (e.g. canceling the
+    // startup timeout). Recompile it so the first subsequent hit counts.
+    cpu.ctl_flush_tb()?;
     Ok(cpu.add_code_hook(addr, addr, move |cpu, pc, _| {
         if let Err(error) = f(cpu) {
             fail(
@@ -135,9 +156,9 @@ pub(crate) fn hook(
 }
 
 pub(crate) fn run(cpu: &mut Cpu<'_>, start: u64, stop: u64) -> Result<()> {
-    // Odd entry points select Thumb. Use an instruction budget so scheduling
-    // delays on the host cannot interrupt a valid factory initialization.
-    // Unicorn reports success on budget exhaustion, so verify the stop PC.
+    // Odd entry points select Thumb. Bound guest work independently
+    // of host load. Charge two bytes per instruction allowance so a
+    // block containing ARM words can exhaust the budget earlier.
     // The scheduler runs an entire 1,280-page configuration transfer
     // before returning from one keypad IRQ. The ordinary budget only
     // covers about 140 KiB of an export. Keep other operations bounded.
@@ -148,7 +169,8 @@ pub(crate) fn run(cpu: &mut Cpu<'_>, start: u64, stop: u64) -> Result<()> {
         // 390–420 million instructions during a single interrupt.
         Transfer::RepeaterList => 600_000_000,
     };
-    let result = cpu.emu_start(start, stop, 0, limit);
+    cpu.get_data_mut().remaining_bytes = limit * 2;
+    let result = cpu.emu_start(start, stop, 0, 0);
     if let Some(fault) = cpu.get_data_mut().fault.take() {
         return Err(fault);
     }
@@ -168,7 +190,7 @@ mod tests {
     use unicorn_engine::Prot;
 
     #[test]
-    fn arm_thumb_and_context_roundtrip() -> Result<()> {
+    fn arm_thumb_and_context_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
         let mut cpu = create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
         cpu.mem_map(0x1000, 4096, Prot::ALL)?;
         // Synthetic MOV R0,#42 (ARM), ADDS R0,#1 (Thumb).
@@ -187,7 +209,34 @@ mod tests {
     }
 
     #[test]
-    fn stop_surfaces_callback_cause() -> Result<()> {
+    fn cached_block_observes_a_new_hook_and_bounds_self_branches()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut cpu = create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
+        cpu.mem_map(0x1000, 4096, Prot::ALL)?;
+        // MOV R0,#42 then a self-branch. Revisit the same translation
+        // after registering the observer and again after removing it.
+        cpu.mem_write(0x1000, &[42, 0, 0xa0, 0xe3, 0xfe, 0xff, 0xff, 0xea])?;
+        run(&mut cpu, 0x1000, 0x1004)?;
+        let id = watch(&mut cpu, 0x1000, |_| anyhow::bail!("late observer"))?;
+        let error = run(&mut cpu, 0x1000, 0x1004)
+            .err()
+            .context("missed observer")?;
+        assert_eq!(error.root_cause().to_string(), "late observer");
+        cpu.remove_hook(id)?;
+        cpu.get_data_mut().remaining_bytes = 16;
+        cpu.emu_start(0x1004, 0x1008, 0, 0)?;
+        let error = cpu
+            .get_data_mut()
+            .fault
+            .take()
+            .context("self-branch escaped limit")?;
+        assert!(error.to_string().contains("budget exhausted"), "{error:#}");
+        run(&mut cpu, 0x1000, 0x1004)?;
+        Ok(())
+    }
+
+    #[test]
+    fn stop_surfaces_callback_cause() -> Result<(), Box<dyn std::error::Error>> {
         let mut cpu = create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
         cpu.mem_map(0x1000, 4096, Prot::ALL)?;
         let _ = watch(&mut cpu, 0x1000, |_| anyhow::bail!("test stop"))?;

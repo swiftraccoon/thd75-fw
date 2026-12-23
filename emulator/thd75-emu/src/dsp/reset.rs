@@ -12,8 +12,19 @@ mod prefix;
 use super::{COPIES, word};
 use crate::images::digest;
 use anyhow::{Context as _, Result, ensure};
-pub(crate) use engine::builders::runtime_header;
+pub(crate) use engine::{Link, Pins, builders::runtime_header};
+pub(crate) use memory::{APRS_RING, APRS_RING_BYTES};
+#[cfg(test)]
+pub(crate) use memory::{
+    PLAYBACK, PLAYBACK_BUFFER_BYTES, RECORDING_BUFFER_BYTES, RECORDING_BYTES, RECORDING_DDR,
+};
 use std::fmt::Write as _;
+
+// The DSP writes received AX.25 frames into this ring. The live peer
+// reads the private copy only when a group 3 command 0x91 is handled.
+pub(crate) fn aprs_ring(link: &Link) -> Result<&[u8]> {
+    link.aprs_ring()
+}
 
 #[derive(Debug)]
 pub(super) struct Segment {
@@ -32,7 +43,49 @@ pub(super) struct Reset {
     pub(super) builders: Vec<engine::builders::Header>,
 }
 
-pub(super) fn inspect(data: &[u8], entry: u32, voice: &[u8], footer: [u8; 32]) -> Result<Reset> {
+pub(super) fn inspect(data: &[u8], entry: u32, voice: &[u8], resource: &[u8]) -> Result<Reset> {
+    let (cpu, trace, segments) = initialized(data, entry, voice, resource)?;
+    Ok(Reset {
+        trace,
+        segments,
+        initializer: [
+            cpu.progress.copies,
+            cpu.progress.loops,
+            cpu.progress.iterations,
+        ],
+        progress: cpu.startup()?,
+        builders: engine::builders::inspect(data)?,
+    })
+}
+
+pub(crate) fn handshake(
+    data: &[u8],
+    entry: u32,
+    voice: &[u8],
+    resource: &[u8],
+    pins: Pins,
+) -> Result<Link> {
+    let (cpu, _, _) = initialized(data, entry, voice, resource)?;
+    cpu.handshake(pins)
+}
+
+pub(crate) fn stream(
+    data: &[u8],
+    entry: u32,
+    voice: &[u8],
+    resource: &[u8],
+    pins: Pins,
+) -> Result<String> {
+    let (cpu, _, _) = initialized(data, entry, voice, resource)?;
+    cpu.stream(pins)
+}
+
+fn initialized(
+    data: &[u8],
+    entry: u32,
+    voice: &[u8],
+    resource: &[u8],
+) -> Result<(engine::Cpu, prefix::Trace, [Segment; 2])> {
     let [_, _, (ddr, file, length)] = COPIES;
     let trace = prefix::run(data, entry)?;
     let start = usize::try_from(
@@ -50,7 +103,19 @@ pub(super) fn inspect(data: &[u8], entry: u32, voice: &[u8], footer: [u8; 32]) -
     let segments = initialize(data, records, &mut writes)?;
     let mut cpu = engine::Cpu::start(data, &trace)?;
     cpu.voice = Some(*voice.first_chunk().context("short voice database header")?);
-    cpu.footer = Some(footer);
+    ensure!(
+        resource.len() == crate::dsp::ambe::RESOURCE_SIZE,
+        "unexpected AMBE resource size {}",
+        resource.len()
+    );
+    cpu.footer = Some(
+        resource
+            .get(crate::dsp::ambe::FOOTER..)
+            .context("short AMBE footer")?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("short AMBE footer"))?,
+    );
+    cpu.resource = Some(std::rc::Rc::from(resource));
     cpu.until(0x1182_20c0)?;
     ensure!(
         cpu.progress.copies as usize == segments.iter().map(|s| s.records).sum::<usize>(),
@@ -83,17 +148,7 @@ pub(super) fn inspect(data: &[u8], entry: u32, voice: &[u8], footer: [u8; 32]) -
         writes.len(),
         actual.iter().zip(&writes).position(|(x, y)| x != y)
     );
-    Ok(Reset {
-        trace,
-        segments,
-        initializer: [
-            cpu.progress.copies,
-            cpu.progress.loops,
-            cpu.progress.iterations,
-        ],
-        progress: cpu.startup()?,
-        builders: engine::builders::inspect(data)?,
-    })
+    Ok((cpu, trace, segments))
 }
 
 // The inferred .cinit list consists of (byte count, destination, payload)
@@ -245,6 +300,11 @@ impl Reset {
             }
             writeln!(out)?;
         }
+        self.describe_startup(out)
+    }
+
+    fn describe_startup(&self, out: &mut String) -> Result<()> {
+        let p = &self.progress;
         if let Some(flags) = p.headers {
             writeln!(
                 out,
@@ -286,10 +346,17 @@ impl Reset {
                 "  DATA_0160  voice status={:#04x}  prompt count={}",
                 resources.voice_status, resources.prompts
             )?;
+            let ready = resources.ambe_status & 0x80 != 0;
             writeln!(
                 out,
-                "  AMBE footer  modeled erased NOR  0x80000118={:#04x}  ready bit clear",
-                resources.ambe_status
+                "  AMBE footer  {}  0x80000118={:#04x}  ready bit {}",
+                if ready {
+                    "matching resource"
+                } else {
+                    "modeled erased NOR"
+                },
+                resources.ambe_status,
+                if ready { "set" } else { "clear" }
             )?;
             if let Some(ddr) = &p.ddr {
                 writeln!(
@@ -302,7 +369,14 @@ impl Reset {
                     "  task {}  ready={:#06x}  types {:?}  argument={}  table={:#010x}  entry={:#010x}",
                     ddr.receiver, ddr.ready, ddr.kinds, ddr.argument, ddr.table, ddr.target
                 )?;
-                "at DDR callback entry"
+                if let Some([angles, window]) = &p.tables {
+                    writeln!(out, "  4 × 512 Q15 values  SHA-256 {angles}")?;
+                    writeln!(out, "  18 × 40 cosine window  SHA-256 {window}")?;
+                    self.describe_devices(out)?;
+                    "IDLE before the first synthetic frame"
+                } else {
+                    "at DDR callback entry"
+                }
             } else {
                 "no waiting DDR worker"
             }
@@ -318,11 +392,31 @@ impl Reset {
         self.describe_service(out)
     }
 
+    fn describe_devices(&self, out: &mut String) -> Result<()> {
+        let progress = &self.progress;
+        let (pins, groups) = progress.devices.context("missing DSP device setup")?;
+        writeln!(
+            out,
+            "  PINMUX10={:#010x}  DIR01={:#010x}  OUT_DATA01={:#010x}",
+            pins.pinmux, pins.direction, pins.output
+        )?;
+        writeln!(
+            out,
+            "  McASP started  2 EDMA passes  {} GPIO serial words  {groups} folded delay groups",
+            progress.serial.len()
+        )?;
+        for words in progress.serial.chunks(5) {
+            writeln!(out, "    {words:08x?}")?;
+        }
+        Ok(())
+    }
+
     fn describe_interrupt(&self, out: &mut String) -> Result<()> {
-        if let Some(irq) = &self.progress.interrupt {
+        if let Some(result) = &self.progress.interrupt {
+            let irq = &result.deferred;
             writeln!(
                 out,
-                "Isolated INT8 experiment  partial setup  {} issue groups",
+                "Isolated INT8 experiment  {} issue groups to deferred posts",
                 irq.groups
             )?;
             writeln!(
@@ -332,11 +426,18 @@ impl Reset {
             )?;
             writeln!(
                 out,
-                "  {} supplied EDMA completions  countdown {:?}  link={:#06x}  24 x 6 words from {:#010x}",
+                "  {} supplied EDMA completions  countdown {:?}  links {:04x?}  24 x 6 words from {:#010x}",
                 irq.countdown.len(),
                 irq.countdown,
-                irq.link,
+                irq.links,
                 irq.source
+            )?;
+            writeln!(
+                out,
+                "  TX links {:04x?}  {} words drained  {} nonzero",
+                irq.tx_links,
+                irq.tx_links.len() * 96,
+                irq.nonzero
             )?;
             writeln!(
                 out,
@@ -345,10 +446,35 @@ impl Reset {
             )?;
             writeln!(
                 out,
-                "  stopped at 0x11814c1c  receiver ready under task lock  no publication"
+                "  task 2 deferred at 0x11814c1c  four audio calls returned  24 x 4 words to {:#010x}",
+                result.output
             )?;
-        } else if self.progress.ddr.is_some() {
-            writeln!(out, "Isolated INT8 experiment skipped  event 8 rerouted")?;
+            writeln!(
+                out,
+                "  audio notification node={:#010x}  callback={:#010x}",
+                result.notification[0], result.notification[1]
+            )?;
+            writeln!(
+                out,
+                "  {} issue groups to next receive  task 2 published first ring entry",
+                result.publication.groups
+            )?;
+            writeln!(
+                out,
+                "  three messages consumed  two ring entries pending  task 6 restored via IRP at 0x80008d14, back at IDLE"
+            )?;
+            writeln!(
+                out,
+                "  INT8 publication {:02x?}  CHIPSIG bit 2 set then cleared  INFO {:02x?}",
+                result.publication.packet, result.info
+            )?;
+        } else if let Some(ddr) = &self.progress.ddr {
+            let reason = if ddr.returned() {
+                "event 8 rerouted"
+            } else {
+                "alternate DDR callback"
+            };
+            writeln!(out, "Isolated INT8 experiment skipped  {reason}")?;
         }
         Ok(())
     }

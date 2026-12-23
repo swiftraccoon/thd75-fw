@@ -295,10 +295,12 @@ impl Setup {
 mod tests {
     use super::*;
     use crate::desktop::tests::Directory;
+    use anyhow::Context as _;
     use thd75_emu::Radio;
 
     #[test]
-    fn preview_checks_for_changes_and_protects_occupied_slots() -> Result<()> {
+    fn preview_checks_for_changes_and_protects_occupied_slots()
+    -> Result<(), Box<dyn std::error::Error>> {
         let temp = Directory::temporary()?;
         let path = temp.0.join("base.d75");
         let second = temp.0.join("other.d75");
@@ -329,9 +331,7 @@ mod tests {
         assert!(preview.choices.selection.channels.insert(0));
         assert!(preview.selected().is_err(), "occupied slot was overwritten");
         preview.choices.selection.replace = true;
-        let Some((merged, verify)) = preview.selected()? else {
-            anyhow::bail!("missing preview")
-        };
+        let (merged, verify) = preview.selected()?.context("missing preview")?;
         assert!(verify, "merge omitted disposable check");
         assert_eq!(merged.message(), "Base");
         assert_eq!(

@@ -1,14 +1,19 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Simulated microphone PF inputs and guest-generated SD screenshots.
+//! Simulated microphone PF and PTT inputs and guest-generated SD screenshots.
 
 use anyhow::{Context, Result, bail, ensure};
 use unicorn_engine::RegisterARM as Arm;
 
 use crate::display::{self, HEIGHT, WIDTH};
-use crate::machine::{Cpu, current, num, watch};
-use crate::{MicKey, devices, irq, peer};
+use crate::machine::{Cpu, current, num, watch, word};
+use crate::{DspMode, MicKey, PttState, Radio, View, devices, input, irq, peer};
+
+// GPIO table 0xC0072230 entry 8 resolves to GP0[7]. Task 12 uses the
+// descriptor at 0xC0192928 to debounce both edges. At Home the falling
+// edge keys the transmitter and the same pin cancels a text editor.
+const PTT_BIT: u32 = 1 << 7;
 
 const SLOTS: u64 = 0xc0c0_107a;
 const EVENT: u64 = 0xc23e_5628;
@@ -54,6 +59,98 @@ pub(crate) fn install(cpu: &mut Cpu<'_>) -> Result<()> {
 /// The two front-panel slots precede Mic PF1 through PF3 in the settings table.
 pub(crate) fn assigned(cpu: &Cpu<'_>, key: MicKey) -> Result<bool> {
     Ok(num(cpu, SLOTS + 2 + u64::from(key as u8), 1)? == 31)
+}
+
+impl Radio {
+    /// Press or release the simulated PTT key at Home.
+    ///
+    /// The firmware debounces `GP0[7]` and sends its transmit configuration
+    /// sequence to the DSP. Microphone modulation remains unverified. Advance
+    /// guest ticks with [`Radio::advance`] after both a press and a release so
+    /// the firmware processes the transition and arms the opposite edge.
+    ///
+    /// # Errors
+    ///
+    /// Requires [`DspMode::Firmware`] and [`View::Home`]. Rejects a repeated
+    /// press or release, an unarmed GPIO edge, an unexpected low half of the
+    /// shared interrupt latch, unreadable guest state, and IRQ 42 delivery or
+    /// acknowledgment failures.
+    ///
+    /// A failure before the GPIO write leaves the pin, latch and edges
+    /// unchanged. If the latch write fails after the GPIO write, the pin is
+    /// restored. If IRQ delivery fails, the pin is restored when the edge is
+    /// still armed and the latch is restored. If the acknowledgment check
+    /// fails after IRQ delivery, the pin remains at the new level and the
+    /// latch is restored. The edge may already be consumed. A failed restore
+    /// is reported together with the earlier error.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// use std::path::Path;
+    /// use thd75_emu::{DspMode, PttState, Radio};
+    ///
+    /// # fn main() -> anyhow::Result<()> {
+    /// let mut radio = Radio::open(Path::new("stock"), None, None, DspMode::Firmware, None)?;
+    /// radio.set_ptt(PttState::Down)?;
+    /// radio.advance(4)?;
+    /// radio.set_ptt(PttState::Up)?;
+    /// radio.advance(4)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn set_ptt(&mut self, state: PttState) -> Result<()> {
+        ensure!(self.dsp == DspMode::Firmware, "PTT requires DSP firmware");
+        ptt(&mut self.cpu, state)
+    }
+}
+
+fn ptt(cpu: &mut Cpu<'_>, state: PttState) -> Result<()> {
+    let down = state == PttState::Down;
+    ensure!(
+        display::navigation(cpu)?.0 == View::Home,
+        "PTT requires Home"
+    );
+    let pins = num(cpu, devices::GPIO_IN, 4)?;
+    ensure!(
+        (pins & PTT_BIT != 0) == down,
+        if down {
+            "PTT is already down"
+        } else {
+            "PTT is already up"
+        }
+    );
+    let armed = |cpu: &Cpu<'_>| {
+        let edges = &cpu.get_data().devices.bank0;
+        (if down { edges.falling } else { edges.rising }) & PTT_BIT != 0
+    };
+    ensure!(armed(cpu), "PTT edge not armed");
+    let latch = num(cpu, input::SHARED_LATCH, 4)?;
+    ensure!(
+        latch.trailing_zeros() >= 16,
+        "unexpected PTT interrupt latch"
+    );
+    input::preflight_irq(cpu, input::SHARED_IRQ)?;
+    word(cpu, devices::GPIO_IN, pins ^ PTT_BIT)?;
+    if let Err(error) = word(cpu, input::SHARED_LATCH, latch | PTT_BIT) {
+        let restored = word(cpu, devices::GPIO_IN, pins);
+        return input::combine(Err(error), restored, "restore PTT GPIO");
+    }
+    let delivered = irq::deliver(cpu, input::SHARED_IRQ);
+    let delivered_ok = delivered.is_ok();
+    let outcome = delivered.and_then(|()| {
+        ensure!(!armed(cpu), "PTT edge not acknowledged");
+        Ok(())
+    });
+    let restore_pin = !delivered_ok && armed(cpu);
+    let pin_restored = if restore_pin {
+        word(cpu, devices::GPIO_IN, pins)
+    } else {
+        Ok(())
+    };
+    let latch_restored = word(cpu, input::SHARED_LATCH, latch);
+    let outcome = input::combine(outcome, pin_restored, "restore PTT GPIO");
+    input::combine(outcome, latch_restored, "restore PTT interrupt latch")
 }
 
 fn tap(cpu: &mut Cpu<'_>, scan: u8, event: u32) -> Result<()> {
@@ -313,7 +410,7 @@ mod tests {
     use crate::{DspMode, Images, Key, Radio, View};
 
     #[test]
-    fn bmp_matches_bottom_up_bgr_and_pixel_depth() -> Result<()> {
+    fn bmp_matches_bottom_up_bgr_and_pixel_depth() -> Result<(), Box<dyn std::error::Error>> {
         let mut frame = vec![0; WIDTH * HEIGHT * 2];
         let rows = frame.as_chunks_mut::<{ WIDTH * 2 }>().0;
         rows.first_mut().context("first LCD row")?[..2].copy_from_slice(&0xf800u16.to_le_bytes());
@@ -352,7 +449,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-    fn guest_card_screenshots() -> Result<()> {
+    fn guest_card_screenshots() -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         for mode in [DspMode::Timeout, DspMode::Reply] {

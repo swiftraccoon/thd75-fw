@@ -197,7 +197,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compares_pixels_and_reports_inclusive_bounds() -> Result<()> {
+    fn compares_pixels_and_reports_inclusive_bounds() -> Result<(), Box<dyn std::error::Error>> {
         let frame = [0; WIDTH * 6];
         let mut edited = frame;
         assert_eq!(difference(&frame, &edited)?.pixels, 0);

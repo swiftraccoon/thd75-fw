@@ -68,7 +68,7 @@ pub(super) fn install(cpu: &mut Cpu<'_>, base: u32) -> Result<()> {
 }
 
 impl crate::Radio {
-    /// Feed 1 to 256 raw bytes into a modeled UART in reply mode. Each
+    /// Feed 1 to 256 raw bytes into a modeled UART with DSP service. Each
     /// burst raises IRQ 25 (UART0) or IRQ 53 (UART1). The guest reads the
     /// FIFO and drains its own 1024-byte ring. No host device is opened.
     /// Successful delivery says nothing about application-level acceptance.
@@ -101,7 +101,7 @@ pub(super) fn feed(cpu: &mut Cpu<'_>, port: u8, bytes: &[u8]) -> Result<()> {
         1 => (UART1, 53),
         _ => anyhow::bail!("expected UART 0 or 1"),
     };
-    ensure!(super::active(cpu), "UART receive requires reply mode");
+    ensure!(super::active(cpu), "UART receive requires DSP service");
     let ring = RINGS + (12 + u64::from(CAPACITY)) * u64::from(port);
     for burst in bytes.chunks(FIFO) {
         receive(cpu, base, source, ring, burst)?;
@@ -201,7 +201,7 @@ mod tests {
     use unicorn_engine::{Prot, RegisterARM};
 
     #[test]
-    fn pending_data_and_timeout_are_port_specific() -> Result<()> {
+    fn pending_data_and_timeout_are_port_specific() -> Result<(), Box<dyn std::error::Error>> {
         let mut cpu = create(Nor::new(&[], vec![0xff; NOR_CAPACITY])?)?;
         cpu.mem_map(0x1000, 4096, Prot::ALL)?;
         for base in [UART0, UART1] {
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs THD75_SECTIONS and optionally THD75_BOOT"]
-    fn receive_bursts_cross_both_guest_ring_boundaries() -> Result<()> {
+    fn receive_bursts_cross_both_guest_ring_boundaries() -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         let mut radio = Radio::with_dsp(Images::load(&dir, boot.as_deref())?, DspMode::Reply)?;

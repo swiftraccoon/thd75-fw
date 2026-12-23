@@ -10,7 +10,7 @@ Start in the [emulator directory](README.md#start-the-desktop-app) after buildin
 
 ```sh
 emu=./target/release/thd75-emu-cli
-sections=../ref/extracted
+sections="$THD75_SECTIONS"
 out=$(mktemp -d)
 "$emu" "$sections" --survey "$out/stock"
 "$emu" "$sections" --project projects/ocean.toml \
@@ -38,10 +38,18 @@ comparison. The resulting folder contains a copy of the current survey.
 | 2 | The comparison completed and found changes, including any new or missing observations |
 
 Use the same emulator revision for both surveys when comparing firmware.
-The expanded `dsp` observation now includes startup execution through task
-creation. An older baseline can show a difference with unchanged firmware.
+The `dsp` observation includes device setup, task 6 reaching IDLE and
+the first interrupt-driven publication. An older baseline can show a
+difference with unchanged firmware. Run [`dsp-handshake`](DSP.md#run-the-startup-handshake),
+[`dsp-stream`](DSP.md#follow-the-next-twelve-frames) and
+[`dsp-receive`](DSP.md#trace-the-receive-channels) separately to
+compare mailbox traffic, subsequent audio frames and the band A
+impulse response at the serial output. Use
+[`dsp-continuous` or `dsp-run`](DSP.md#step-the-dsp-receiver) to
+compare carrier changes while audio is still in the filters and DMA
+buffers. These diagnostics run outside the standard survey.
 
-The standard comparison is exact. An intended edit such as Ocean should exit **2**. For routine regression checks, create a second baseline from the accepted project and compare future runs against that. The command also accepts `--patched <directory>`, a catalog preview or an optional `--boot <file>`. The survey controls its startup inputs, clock, actions and DSP replies. It never opens a saved profile, exports a physical backup or accesses hardware.
+The standard comparison is exact. An intended edit such as Ocean should exit **2**. For routine regression checks, create a second baseline from the accepted project and compare future runs against that. The command also accepts `--patched <directory>`, a catalog preview or an optional `--boot <file>`. The survey controls its startup inputs, clock, actions and modeled DSP replies. It never opens a saved profile, exports a physical backup or accesses hardware.
 
 ## What the survey measures
 
@@ -105,11 +113,11 @@ Use a local, unedited V1.03 **240 × 180, 24-bit BMP** written by the screen cap
 
 Assigning the capture key before the first command changes which grid icon is selected. The second command starts from the default icon and makes one extra move to reach the same SD Card selection. The last command goes one icon farther. Expect exit status 2 and highlighted differences. The comparison concerns the **final LCD pixels only**. A match cannot establish how the radio reached that state.
 
-The same HTML format is available on ordinary [paired script comparisons](README.md#compare-stock-and-edited-firmware) with `--diff-dir`. Those compare two running guests and can detect differences in storage, peripheral responses and other observations even with identical LCDs. Use the `dsp-info` action to compare DSP startup reports at a particular step.
+The same HTML format is available on ordinary [paired script comparisons](README.md#compare-stock-and-edited-firmware) with `--diff-dir`. Those compare two running guests and can detect differences in storage, peripheral responses and other observations even with identical LCDs. The [audio routing comparison](DSP.md#compare-audio-routing-with-an-arm-edit) demonstrates this with a one-byte ARM edit.
 
 ### Match Home conditions
 
-Set both bands, modes, squelch and [indicators](PANEL.md#comparing-home-displays) first. Use a temporary guest at Home with DSP replies and the default frozen clock. Stop scans and remove pending station or GPS events. This example creates a virtual reference, searches for a match, then repeats the printed suffix on a fresh boot.
+Set both bands, modes, squelch and [indicators](PANEL.md#comparing-home-displays) first. Use a temporary guest at Home with the default `--firmware-dsp` or explicit `--reply` and the default frozen clock. With DSP firmware, set the battery input before long waits and let the meter settle after changing modes. The live ADC filter history can affect the match. Stop scans and remove pending station or GPS events. This example creates a virtual reference, searches for a match, then repeats the printed suffix on a fresh boot.
 
 ```sh
 "$emu" "$sections" --bmp "$out/home.bmp" \

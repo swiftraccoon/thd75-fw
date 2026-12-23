@@ -6,7 +6,7 @@
 
 use super::{NAME_BUFFER, PanelKey, Radio};
 use crate::{
-    View, devices, display, irq,
+    View, devices, display, input, irq,
     machine::{Cpu, num, word},
     mic,
 };
@@ -42,20 +42,36 @@ fn field(code: &str) -> Option<(usize, u64)> {
 // private to editor cancellation. Its behavior at Home is unrelated.
 fn side_edge(cpu: &mut Cpu<'_>, down: bool) -> Result<()> {
     const BIT: u32 = 1 << 7;
-    const LATCH: u64 = devices::GPIO_IN + 20;
     let pins = num(cpu, devices::GPIO_IN, 4)?;
-    let edges = &cpu.get_data().devices.bank0;
-    let armed = if down { edges.falling } else { edges.rising };
-    // Only the low half of the shared interrupt latch belongs to bank 0.
-    let latch = num(cpu, LATCH, 4)?;
+    let armed = |cpu: &Cpu<'_>| {
+        let edges = &cpu.get_data().devices.bank0;
+        (if down { edges.falling } else { edges.rising }) & BIT != 0
+    };
+    let latch = num(cpu, input::SHARED_LATCH, 4)?;
     ensure!(
-        (pins & BIT != 0) == down && armed & BIT != 0 && latch.trailing_zeros() >= 16,
+        (pins & BIT != 0) == down && armed(cpu) && latch.trailing_zeros() >= 16,
         "menu cancel edge not armed"
     );
+    input::preflight_irq(cpu, input::SHARED_IRQ)?;
     word(cpu, devices::GPIO_IN, pins ^ BIT)?;
-    word(cpu, LATCH, latch | BIT)?;
-    irq::deliver(cpu, 42)?;
-    word(cpu, LATCH, latch)?;
+    if let Err(error) = word(cpu, input::SHARED_LATCH, latch | BIT) {
+        let restored = word(cpu, devices::GPIO_IN, pins);
+        return input::combine(Err(error), restored, "restore menu cancel GPIO");
+    }
+    let delivered = irq::deliver(cpu, input::SHARED_IRQ);
+    let restore_pin = delivered.is_err() && armed(cpu);
+    let pin_restored = if restore_pin {
+        word(cpu, devices::GPIO_IN, pins)
+    } else {
+        Ok(())
+    };
+    let latch_restored = word(cpu, input::SHARED_LATCH, latch);
+    let outcome = input::combine(delivered, pin_restored, "restore menu cancel GPIO");
+    input::combine(
+        outcome,
+        latch_restored,
+        "restore menu cancel interrupt latch",
+    )?;
     mic::drain(cpu, 255)?;
     irq::deliver(cpu, 76)?;
     let edges = &cpu.get_data().devices.bank0;
@@ -291,7 +307,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn power_on_message_changes_only_after_explicit_save() -> Result<()> {
+    fn power_on_message_changes_only_after_explicit_save() -> Result<(), Box<dyn std::error::Error>>
+    {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         let mut radio = Radio::open(&dir, boot.as_deref(), None, DspMode::Reply, None)?;

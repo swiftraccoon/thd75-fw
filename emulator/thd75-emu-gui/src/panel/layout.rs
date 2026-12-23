@@ -120,15 +120,24 @@ impl LayoutState {
 mod tests {
     use super::*;
 
+    fn check(condition: bool, message: &str) -> Result<(), Box<dyn std::error::Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into())
+        }
+    }
+
     #[test]
-    fn partial_detents_and_direction() {
+    fn partial_detents_and_direction() -> Result<(), Box<dyn std::error::Error>> {
         let mut dial = LayoutState::default();
-        assert_eq!(dial.motion(5.0, 0.0), 0);
-        assert_eq!(dial.motion(4.0, 100.0), 1);
-        assert_eq!(dial.motion(-27.0, 250.0), -3);
-        assert_eq!(dial.motion(9.0, 650.0), 2);
-        assert_eq!(dial.motion(-9.0, 1050.0), -3);
-        assert_eq!(dial.motion(1000.0, 1500.0), 12);
-        assert_eq!(dial.motion(0.0, 0.0), 0);
+        check(dial.motion(5.0, 0.0) == 0, "partial detent")?;
+        check(dial.motion(4.0, 100.0) == 1, "first full detent")?;
+        check(dial.motion(-27.0, 250.0) == -3, "negative detents")?;
+        check(dial.motion(9.0, 650.0) == 2, "partial accumulation")?;
+        check(dial.motion(-9.0, 1050.0) == -3, "negative accumulation")?;
+        check(dial.motion(1000.0, 1500.0) == 12, "large motion")?;
+        check(dial.motion(0.0, 0.0) == 0, "zero motion")?;
+        Ok(())
     }
 }

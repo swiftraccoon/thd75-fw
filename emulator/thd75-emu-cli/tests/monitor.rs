@@ -3,7 +3,7 @@
 
 //! Exercise the CLI's local recording paths with synthetic voice frames.
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 use png as _;
 use std::{
     env, fs,
@@ -14,13 +14,24 @@ use std::{
 use thd75_emu as _;
 use thd75_emu_cli as _;
 
+fn check(condition: bool, message: impl Into<String>) -> Result<(), Box<dyn std::error::Error>> {
+    if condition {
+        Ok(())
+    } else {
+        Err(message.into().into())
+    }
+}
+
 struct Files(PathBuf);
 
 impl Files {
     fn new(case: &str) -> Result<Self> {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let path = env::temp_dir().join(format!("thd75-{case}-{}-{nonce}", std::process::id()));
+        #[cfg(unix)]
         let mut dir = fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let dir = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -38,6 +49,7 @@ impl Files {
         }
         Ok(command
             .args([
+                "--reply",
                 "--clock",
                 "tap:mode",
                 "signal:144000:128",
@@ -58,21 +70,22 @@ impl Drop for Files {
 }
 
 #[test]
-fn existing_output_is_protected_before_boot() -> Result<()> {
+fn existing_output_is_protected_before_boot() -> Result<(), Box<dyn std::error::Error>> {
     let files = Files::new("protect-wav")?;
     let output = files.0.join("heard.wav");
     fs::write(&output, b"keep")?;
     let result = files.monitor(&files.0.join("absent-sections"), "absent.s16")?;
     let error = String::from_utf8(result.stderr)?;
     assert_eq!(result.status.code(), Some(1), "{error}");
-    ensure!(error.contains("output already exists"), "{error}");
+    check(error.contains("output already exists"), &error)?;
     assert_eq!(fs::read(output)?, b"keep");
     Ok(())
 }
 
 #[test]
 #[ignore = "requires THD75_SECTIONS and optionally THD75_BOOT"]
-fn decoded_voice_exports_only_open_samples_and_rejects_archives() -> Result<()> {
+fn decoded_voice_exports_only_open_samples_and_rejects_archives()
+-> Result<(), Box<dyn std::error::Error>> {
     let sections = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
     let files = Files::new("voice")?;
     let output = files.0.join("heard.wav");
@@ -84,8 +97,8 @@ fn decoded_voice_exports_only_open_samples_and_rejects_archives() -> Result<()> 
     let rejected = files.monitor(&sections, "voice.ambe")?;
     let error = String::from_utf8(rejected.stderr)?;
     assert_eq!(rejected.status.code(), Some(1), "{error}");
-    ensure!(error.contains("raw 8 kHz PCM16LE"), "{error}");
-    ensure!(!output.try_exists()?, "invalid PCM created a WAV");
+    check(error.contains("raw 8 kHz PCM16LE"), &error)?;
+    check(!output.try_exists()?, "invalid PCM created a WAV")?;
 
     // Two 20 ms frames. At tick three the carrier disappears, muting
     // exactly the second frame. Both halves contain nonzero samples.
@@ -95,13 +108,13 @@ fn decoded_voice_exports_only_open_samples_and_rejects_archives() -> Result<()> 
     fs::write(files.0.join("two frames.s16"), &pcm)?;
     let result = files.monitor(&sections, "two frames.s16")?;
     let log = String::from_utf8(result.stderr)?;
-    ensure!(result.status.success(), "{log}");
+    check(result.status.success(), &log)?;
     for line in [
         "Monitor 8000 Hz, 320 samples, 4 ticks",
         "samples 0..160  DV  Open",
         "samples 160..320  DV  Squelch",
     ] {
-        ensure!(log.contains(line), "{log}");
+        check(log.contains(line), &log)?;
     }
     let bytes = fs::read(output)?;
     let (header, audio) = bytes.split_first_chunk::<44>().context("short WAV")?;

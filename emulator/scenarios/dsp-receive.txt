@@ -1,0 +1,45 @@
+// Stock V1.03, temporary radio, startup input 0, firmware DSP.
+// Enable the RX equalizer and raise the 800 Hz point by 3 dB.
+select:911
+enter
+enter
+ab
+menu
+select:913
+enter
+down
+ab
+up
+up
+up
+ab
+tap:menu
+wait:10
+// Scan A while B receives a separate carrier.
+signal-hz:144075000:128
+signal-hz:430000000:155
+scan
+wait:26
+expect:hz:144075000
+expect:squelch:A:on
+expect:squelch:B:on
+stop-scan
+wait:3750
+expect:level:A:128
+expect:level:B:155
+// Allow Battery Saver to cycle. A new carrier registers at the
+// meter before squelch reopens on the next receive interval.
+clear-signals
+wait:3750
+signal-hz:144075000:128
+expect:level:A:128
+expect:squelch:A:off
+wait:140
+expect:squelch:A:on
+expect:squelch:B:off
+// Continue after the one-byte mailbox sequence wraps.
+signal-hz:430000000:155
+wait:30
+expect:squelch:A:on
+expect:squelch:B:on
+expect:view:Home

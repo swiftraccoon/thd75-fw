@@ -42,11 +42,14 @@ impl Action {
             Self::Draft(text) => format!("text:{text}"),
             Self::Lab(a) => a.script(),
             Self::Memories(a) => a.script(),
-            Self::Refresh | Self::Files(files::Action::Import { .. }) => return None,
+            Self::Audio(_) | Self::Refresh | Self::Files(files::Action::Import { .. }) => {
+                return None;
+            }
             Self::PreparePf1 => "prepare-pf1".into(),
             Self::Files(_)
             | Self::Catalog
-            | Self::DspReport
+            | Self::DspReport(_)
+            | Self::DspReceiver(_)
             | Self::CopyProfile
             | Self::Checkpoint
             | Self::SaveReplay => String::new(),

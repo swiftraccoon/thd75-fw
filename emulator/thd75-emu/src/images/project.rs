@@ -349,7 +349,7 @@ impl Project {
     }
 
     /// Start this preview with a temporary radio or a dedicated profile.
-    /// Virtual key assignments require a temporary radio with DSP replies.
+    /// Virtual key assignments require a temporary radio with DSP service.
     /// The fingerprint includes firmware edits only. See [`Radio::open_profile`]
     /// for persistence details and [Project] for an example.
     ///
@@ -365,8 +365,8 @@ impl Project {
         input: u8,
     ) -> Result<Radio> {
         ensure!(
-            self.keys.is_empty() || (profile.is_none() && dsp == DspMode::Reply),
-            "project PF assignments require a temporary radio with DSP replies"
+            self.keys.is_empty() || (profile.is_none() && dsp != DspMode::Timeout),
+            "project PF assignments require a temporary radio with DSP service"
         );
         let images = self.load(stock, boot)?.with_boot_input(input)?;
         if let Some(path) = profile {

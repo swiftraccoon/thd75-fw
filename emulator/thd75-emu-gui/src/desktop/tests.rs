@@ -3,15 +3,25 @@
 
 use super::*;
 
-#[test]
-fn name_is_one_directory() {
-    for name in ["..", "/tmp", "a/b", "~/.local", "foo\\bar", "", "."] {
-        assert!(named_profile(name).is_err(), "invalid name {name}");
+fn check(condition: bool, message: impl Into<String>) -> Result<(), Box<dyn std::error::Error>> {
+    if condition {
+        Ok(())
+    } else {
+        Err(message.into().into())
     }
 }
 
 #[test]
-fn restore_preview_shows_dr_slots_without_arming_restore() -> Result<()> {
+fn name_is_one_directory() -> Result<(), Box<dyn std::error::Error>> {
+    for name in ["..", "/tmp", "a/b", "~/.local", "foo\\bar", "", "."] {
+        check(named_profile(name).is_err(), format!("invalid name {name}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn restore_preview_shows_dr_slots_without_arming_restore() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut bytes = vec![0xff; Radio::CONFIG_SIZE];
     let header = b"TH-D75\xff\xffV1.03\xff\xff\xffTH-D75";
     bytes
@@ -58,7 +68,7 @@ fn restore_preview_shows_dr_slots_without_arming_restore() -> Result<()> {
 }
 
 #[test]
-fn no_arguments_opens_setup_without_a_worker() -> Result<()> {
+fn no_arguments_opens_setup_without_a_worker() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
     ctx.run_ui(egui::RawInput::default(), |ui| desktop.draw(ui))
@@ -73,6 +83,38 @@ fn no_arguments_opens_setup_without_a_worker() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn firmware_dsp_defaults_to_automatic_ticks_and_respects_manual_pause()
+-> Result<(), Box<dyn std::error::Error>> {
+    let ctx = Context::default();
+    ctx.all_styles_mut(|style| style.animation_time = 0.0);
+    let mut desktop = Desktop::new(None, &ctx)?;
+    let setup = desktop.setup.as_mut().context("missing setup")?;
+    setup.draft.directory = env::current_dir()?;
+    assert_eq!(setup.draft.dsp, DspMode::Firmware);
+    assert!(!setup.draft.paused, "unexpected default pause");
+    click(&ctx, &mut desktop, "Edited firmware, boot and timing")?;
+    click(&ctx, &mut desktop, "DSP reply")?;
+    assert_eq!(
+        desktop
+            .setup
+            .as_ref()
+            .context("missing setup")?
+            .source()?
+            .dsp,
+        DspMode::Reply
+    );
+    click(&ctx, &mut desktop, "Pause automatic ticks")?;
+    click(&ctx, &mut desktop, "DSP firmware")?;
+    let source = desktop.setup.as_ref().context("missing setup")?.source()?;
+    assert_eq!(source.dsp, DspMode::Firmware);
+    assert!(source.paused, "firmware session started in real time");
+    click(&ctx, &mut desktop, "Pause automatic ticks")?;
+    let source = desktop.setup.as_ref().context("missing setup")?.source()?;
+    assert!(!source.paused, "manual timing selection was ignored");
+    Ok(())
+}
+
 pub(super) struct Directory(pub(super) PathBuf);
 
 impl Directory {
@@ -84,7 +126,10 @@ impl Directory {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
         let path = env::temp_dir().join(format!("thd75-gui-{}-{stamp}-{id}", std::process::id()));
+        #[cfg(unix)]
         let mut builder = fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -123,20 +168,17 @@ fn locate(ctx: &Context, desktop: &mut Desktop, button: &str) -> Result<egui::Po
         draw(ctx, desktop, Vec::new()).drop_without_applying_deltas();
     }
     let output = draw(ctx, desktop, Vec::new());
-    let pos = output
-        .shapes
-        .iter()
-        .find_map(|shape| {
-            if let egui::Shape::Text(text) = &shape.shape
-                && text.galley.text() == button
-            {
-                Some(text.visual_bounding_rect().center())
-            } else {
-                None
-            }
-        })
-        .with_context(|| format!("missing {button}"))?;
+    let center = output.shapes.iter().find_map(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape
+            && text.galley.text() == button
+        {
+            Some(text.visual_bounding_rect().center())
+        } else {
+            None
+        }
+    });
     output.drop_without_applying_deltas();
+    let pos = center.with_context(|| format!("missing {button}"))?;
     ensure!(bounds.contains(pos), "{button} outside the window");
     Ok(pos)
 }
@@ -197,7 +239,7 @@ fn dsp_text(ctx: &Context, desktop: &mut Desktop, button: &str) -> Result<String
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn dsp_report_follows_the_loaded_build_until_refresh() -> Result<()> {
+fn dsp_report_follows_the_loaded_build_until_refresh() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Directory::temporary()?;
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
@@ -210,7 +252,7 @@ fn dsp_report_follows_the_loaded_build_until_refresh() -> Result<()> {
     setup.draft.dsp = DspMode::Timeout;
     let name = "DATA_00E0_0x00E00000.bin";
     let mut bytes = fs::read(setup.draft.directory.join(name))?;
-    let mut write = |tag| -> Result<()> {
+    let mut write = |tag| -> Result<(), Box<dyn std::error::Error>> {
         *bytes.get_mut(0x5_fff0).context("tag")? = tag;
         fs::write(dir.0.join(name), &bytes)?;
         Ok(())
@@ -221,22 +263,72 @@ fn dsp_report_follows_the_loaded_build_until_refresh() -> Result<()> {
     click(&ctx, &mut desktop, "Tools")?;
     click(&ctx, &mut desktop, "Execution")?;
     let report = dsp_text(&ctx, &mut desktop, "DSP startup report")?;
-    ensure!(report.contains("DATA_00E0  Xp1.01.00R00"), "{report}");
-    ensure!(
-        report.contains("4 DSP task handoffs")
-            && report.contains("0xc2037ea0")
+    check(report.contains("DATA_00E0  Xp1.01.00R00"), &report)?;
+    check(
+        report.contains("7 DSP task handoffs")
+            && report.contains("0x80008d10")
+            && report.contains("20 GPIO serial words")
+            && report.contains("576 words drained")
+            && report.contains("four audio calls returned")
+            && report.contains("audio notification node=0x118392c0")
+            && report.contains("task 6 restored via IRP")
             && report.contains("6 supplied EDMA completions")
             && report.contains("matches modeled ARM startup packet")
             && report.contains("0x80005b20  group=0x00  command=0x90  length=1"),
-        "{report}"
-    );
+        &report,
+    )?;
     write(b'Y')?;
     assert_eq!(dsp_text(&ctx, &mut desktop, "Refresh report")?, report);
+    click(&ctx, &mut desktop, "Back to execution")?;
+    let handshake = dsp_text(&ctx, &mut desktop, "DSP handshake")?;
+    check(
+        handshake.contains("IRQ 30 delivered and acknowledged three times")
+            && handshake.contains("12 of 12 ARM commands via IRQ 29")
+            && handshake.contains("Paired DMA through Home  20 frames")
+            && handshake.contains("Post-Home TX  0 nonzero of 1152 words")
+            && handshake.contains("event 9 result 127"),
+        &handshake,
+    )?;
+    click(&ctx, &mut desktop, "Back to execution")?;
+    let stream = dsp_text(&ctx, &mut desktop, "DSP stream")?;
+    for anchor in [
+        "6 startup frames",
+        "12 follow-up frames",
+        "Loopback TX  224 nonzero of 1152 words",
+        "first nonzero frame +03",
+        "returned to IDLE",
+    ] {
+        check(
+            stream.contains(anchor),
+            format!("missing {anchor} in {stream}"),
+        )?;
+    }
+    assert_eq!(dsp_text(&ctx, &mut desktop, "Refresh report")?, stream);
+    click(&ctx, &mut desktop, "Back to execution")?;
+    let receive_report = dsp_text(&ctx, &mut desktop, "DSP receive")?;
+    check(
+        receive_report.starts_with("DSP receive")
+            && receive_report.contains("ARM command 0x8108 acknowledged via IRQ 29")
+            && receive_report.contains("17 nonzero of 24 Q15 samples")
+            && receive_report.contains("[0, 0, 30, -32, -84, 338, -628, -1977]")
+            && receive_report.contains("Six-tap receive FIR  [0, 0, 1, 3, 0, -3, 1, -101]")
+            && receive_report.contains("Impulse TX  558 nonzero of 3072 words")
+            && receive_report.contains("first difference +99 row 16 column 0")
+            && receive_report.contains("Closed TX  0 nonzero of 3072 words")
+            && receive_report.contains("Reopened vs original impulse  0 changed words"),
+        &receive_report,
+    )?;
+    click(&ctx, &mut desktop, "Back to execution")?;
+    let continuous = dsp_text(&ctx, &mut desktop, "DSP continuous")?;
+    check(
+        continuous.starts_with("Continuous DSP receive") && continuous.contains("Continuous TX  "),
+        &continuous,
+    )?;
     click(&ctx, &mut desktop, "Back to execution")?;
     click(&ctx, &mut desktop, "Reload edits")?;
     receive(&ctx, &mut desktop, None)?;
     let changed = dsp_text(&ctx, &mut desktop, "DSP startup report")?;
-    ensure!(changed.contains("DATA_00E0  Yp1.01.00R00"), "{changed}");
+    check(changed.contains("DATA_00E0  Yp1.01.00R00"), &changed)?;
     click(&ctx, &mut desktop, "Done")?;
     click(&ctx, &mut desktop, "Tools")?;
     click(&ctx, &mut desktop, "Execution")?;
@@ -246,7 +338,148 @@ fn dsp_report_follows_the_loaded_build_until_refresh() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn dsp_report_keeps_stock_visible_when_edited_tag_is_invalid() -> Result<()> {
+fn firmware_dsp_tools_run_on_the_ordinary_guest() -> Result<(), Box<dyn std::error::Error>> {
+    let ctx = Context::default();
+    let (mut source, _) = crate::parse(["stock", "--paused"].into_iter().map(Into::into))?;
+    source.directory = PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
+    source.boot = env::var_os("THD75_BOOT").map(PathBuf::from);
+    let mut desktop = Desktop::new(Some(source), &ctx)?;
+    receive(&ctx, &mut desktop, None)?;
+    let app = desktop.app.as_ref().context("missing radio")?;
+    assert!(app.pace.paused, "unexpected automatic ticks");
+    assert_eq!(app.dsp_blocks, Some(0));
+    let initial = app.activity;
+    assert_eq!(initial.dsp_sent, 12);
+    assert_eq!(initial.dsp_replies, 3);
+    assert_eq!(initial.dsp_timeouts, 0);
+    click(&ctx, &mut desktop, "Tools")?;
+    click(&ctx, &mut desktop, "Use frequency")?;
+    click(&ctx, &mut desktop, "Set signal")?;
+    receive(&ctx, &mut desktop, None)?;
+    let app = desktop.app.as_ref().context("missing radio")?;
+    assert!(app.dsp_blocks.is_some_and(|n| n > 0), "no live DSP blocks");
+    assert!(
+        app.activity.ticks > initial.ticks,
+        "signal did not advance firmware"
+    );
+    click(&ctx, &mut desktop, "Audio")?;
+    let _control = locate(&ctx, &mut desktop, "Enable speaker")?;
+    for label in ["DCS 023", "FM + 88.5", "FM 1100", "Listen for 2 s"] {
+        let _control = locate(&ctx, &mut desktop, label)?;
+    }
+    click(&ctx, &mut desktop, "WAV…")?;
+    click(&ctx, &mut desktop, "Cancel")?;
+    click(&ctx, &mut desktop, "FM 700")?;
+    receive(&ctx, &mut desktop, None)?;
+    click(&ctx, &mut desktop, "Remove")?;
+    receive(&ctx, &mut desktop, None)?;
+    assert!(
+        locate(&ctx, &mut desktop, "Remove").is_err(),
+        "clip still present"
+    );
+    click(&ctx, &mut desktop, "Add carrier")?;
+    receive(&ctx, &mut desktop, None)?;
+    for label in ["AM 700", "LSB 1200", "USB 1200", "CW pitch"] {
+        let _control = locate(&ctx, &mut desktop, label)?;
+    }
+    click(&ctx, &mut desktop, "CW +200")?;
+    receive(&ctx, &mut desktop, None)?;
+    click(&ctx, &mut desktop, "Remove")?;
+    receive(&ctx, &mut desktop, None)?;
+    click(&ctx, &mut desktop, "Lab")?;
+    receive(&ctx, &mut desktop, None)?;
+    for label in ["Advance", "Queue", "Set VBAT", "Send fix"] {
+        let _control = locate(&ctx, &mut desktop, label)?;
+    }
+    for label in ["Send status", "CTCSS", "DCS", "More reports"] {
+        assert!(
+            locate(&ctx, &mut desktop, label).is_err(),
+            "unexpected {label}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn dsp_receiver_controls_step_only_the_temporary_guest() -> Result<(), Box<dyn std::error::Error>> {
+    let ctx = Context::default();
+    let mut desktop = Desktop::new(None, &ctx)?;
+    let setup = desktop.setup.as_mut().context("missing setup")?;
+    setup.draft.directory =
+        PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
+    setup.draft.boot = env::var_os("THD75_BOOT").map(PathBuf::from);
+    setup.draft.paused = true;
+    setup.draft.dsp = DspMode::Timeout;
+    click(&ctx, &mut desktop, "Start radio")?;
+    receive(&ctx, &mut desktop, None)?;
+    let initial = desktop.app.as_ref().context("no radio")?.activity;
+    click(&ctx, &mut desktop, "Tools")?;
+    click(&ctx, &mut desktop, "Lab")?;
+    let _status = locate(&ctx, &mut desktop, "DSP startup timed out without a reply.")?;
+    click(&ctx, &mut desktop, "Execution")?;
+    let start = "Ready at +90    ARM tick 110    Carrier level 128";
+    let mut step = |button, expected: &str| -> Result<(), Box<dyn std::error::Error>> {
+        click(&ctx, &mut desktop, button)?;
+        receive(&ctx, &mut desktop, None)?;
+        assert_eq!(desktop.app.as_ref().context("no radio")?.activity, initial);
+        let _label = locate(&ctx, &mut desktop, expected)?;
+        if expected.starts_with("Block +172 ") {
+            // The command arrived inside a ten-block step. Its row must
+            // still show all 24 buffered words and the prior squelch.
+            let frame = draw(&ctx, &mut desktop, Vec::new());
+            assert!(
+                frame.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text)
+                    if text.galley.text().split_whitespace().eq([
+                        "+170", "114", "off", "zero", "closed", "open", "24", "30",
+                    ]))
+                }),
+                "lost TX or IRQ 29 at the closing edge"
+            );
+            frame.drop_without_applying_deltas();
+        }
+        Ok(())
+    };
+    step("Start DSP receiver", start)?;
+    step("Drop carrier", "Restore carrier")?;
+    for block in [101, 111, 121, 131, 141, 151] {
+        let tick = 110 + (block - 90) / 20;
+        step(
+            "Step 10 blocks",
+            &format!("Block +{block}    ARM tick {tick}    Carrier off"),
+        )?;
+    }
+    step(
+        "Inject impulse",
+        "Block +152    ARM tick 113    Carrier off",
+    )?;
+    step(
+        "Step 10 blocks",
+        "Block +162    ARM tick 113    Carrier off",
+    )?;
+    step(
+        "Step 10 blocks",
+        "Block +172    ARM tick 114    Carrier off",
+    )?;
+    step("Step 1 block", "Block +173    ARM tick 114    Carrier off")?;
+    step("Restore carrier", "Drop carrier")?;
+    for block in [184, 194, 204, 214, 224, 234] {
+        let tick = 110 + (block - 90) / 20;
+        step(
+            "Step 10 blocks",
+            &format!("Block +{block}    ARM tick {tick}    Carrier level 128"),
+        )?;
+    }
+    step("Reset receiver", start)?;
+    step("Back to execution", "Start DSP receiver")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn dsp_report_keeps_stock_visible_when_edited_tag_is_invalid()
+-> Result<(), Box<dyn std::error::Error>> {
     let dir = Directory::temporary()?;
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
@@ -256,6 +489,7 @@ fn dsp_report_keeps_stock_visible_when_edited_tag_is_invalid() -> Result<()> {
     setup.draft.boot = env::var_os("THD75_BOOT").map(PathBuf::from);
     setup.draft.patched = Some(dir.0.clone());
     setup.draft.compare = true;
+    setup.draft.dsp = DspMode::Reply;
     let name = "DATA_00E0_0x00E00000.bin";
     let mut bytes = fs::read(setup.draft.directory.join(name))?;
     *bytes.get_mut(0x5_fff0).context("tag")? = 0;
@@ -268,11 +502,11 @@ fn dsp_report_keeps_stock_visible_when_edited_tag_is_invalid() -> Result<()> {
     let (stock, edited) = report
         .split_once("\n\nEdited\n")
         .context("no edited report")?;
-    ensure!(
+    check(
         stock.starts_with("Stock\n") && stock.contains("Dp1.01.00R00"),
-        "{stock}"
-    );
-    ensure!(edited.contains("invalid DSP tag"), "{edited}");
+        stock,
+    )?;
+    check(edited.contains("invalid DSP tag"), edited)?;
     click(&ctx, &mut desktop, "Back to execution")?;
     click(&ctx, &mut desktop, "Save snapshot")?;
     receive(&ctx, &mut desktop, None)?;
@@ -282,7 +516,7 @@ fn dsp_report_keeps_stock_visible_when_edited_tag_is_invalid() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn tools_scan_rewind_and_menu_search() -> Result<()> {
+fn tools_scan_rewind_and_menu_search() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
     let setup = desktop.setup.as_mut().context("missing setup")?;
@@ -354,7 +588,7 @@ fn receive(ctx: &Context, desktop: &mut Desktop, key: Option<egui::Key>) -> Resu
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn launch_idle_power_backup_and_restore() -> Result<()> {
+fn launch_idle_power_backup_and_restore() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Directory::temporary()?;
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
@@ -370,6 +604,11 @@ fn launch_idle_power_backup_and_restore() -> Result<()> {
     receive(&ctx, &mut desktop, None)?;
     let app = desktop.app.as_mut().context("lost active radio")?;
     assert!(app.activity.ticks > 110, "guest stayed idle");
+    assert_eq!(app.source.dsp, DspMode::Firmware);
+    assert!(
+        app.dsp_blocks.is_some_and(|blocks| blocks >= 50),
+        "no automatic DSP frames"
+    );
     app.dispatch(&ctx, crate::Command::Pause)?;
     receive(&ctx, &mut desktop, Some(egui::Key::PageUp))?;
     receive(&ctx, &mut desktop, Some(egui::Key::F6))?;
@@ -402,6 +641,7 @@ fn launch_idle_power_backup_and_restore() -> Result<()> {
     receive(&ctx, &mut desktop, None)?;
     let restored = desktop.app.as_ref().context("restore failed")?;
     assert!(restored.source.import.is_none(), "restore was left armed");
+    assert_eq!(restored.dsp_blocks, Some(0));
     assert!(restored.pace.paused, "lost pause setting");
     assert!(
         dir.0.join("restored/radio.profile").is_file(),
@@ -415,7 +655,7 @@ fn launch_idle_power_backup_and_restore() -> Result<()> {
 }
 
 #[test]
-fn compare_does_not_import_or_commit_a_profile() -> Result<()> {
+fn compare_does_not_import_or_commit_a_profile() -> Result<(), Box<dyn std::error::Error>> {
     let mut setup = Setup::new(None);
     setup.draft.directory = env::current_dir()?;
     setup.draft.catalog = Some(CatalogPatch::Orange);
@@ -441,7 +681,7 @@ fn compare_does_not_import_or_commit_a_profile() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn paired_lcd_and_rewind() -> Result<()> {
+fn paired_lcd_and_rewind() -> Result<(), Box<dyn std::error::Error>> {
     use egui::Key;
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
@@ -492,7 +732,7 @@ fn paired_lcd_and_rewind() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn edit_channels_and_browse_card() -> Result<()> {
+fn edit_channels_and_browse_card() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
     let setup = desktop.setup.as_mut().context("missing setup")?;
@@ -528,7 +768,7 @@ fn edit_channels_and_browse_card() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn lab_and_power_on_text() -> Result<()> {
+fn lab_and_power_on_text() -> Result<(), Box<dyn std::error::Error>> {
     use egui::Key;
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
@@ -546,6 +786,7 @@ fn lab_and_power_on_text() -> Result<()> {
         click(&ctx, &mut desktop, label)?;
         receive(&ctx, &mut desktop, None).with_context(|| format!("after {label}"))?;
     }
+    let _status = locate(&ctx, &mut desktop, "AMBE 0x01 · bit 7 clear")?;
     click(&ctx, &mut desktop, "Done")?;
     for key in [Key::M, Key::Num9, Key::Num0, Key::Num3] {
         receive(&ctx, &mut desktop, Some(key))?;
@@ -591,7 +832,7 @@ fn lab_and_power_on_text() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn paired_pf1_exercises_the_front_key() -> Result<()> {
+fn paired_pf1_exercises_the_front_key() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
     let setup = desktop.setup.as_mut().context("missing setup")?;
@@ -637,7 +878,7 @@ fn paired_pf1_exercises_the_front_key() -> Result<()> {
 }
 
 #[test]
-fn project_cancel_keeps_the_previous_build() -> Result<()> {
+fn project_cancel_keeps_the_previous_build() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
     let setup = desktop.setup.as_mut().context("missing setup")?;
@@ -655,7 +896,7 @@ fn project_cancel_keeps_the_previous_build() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn compare_display_project() -> Result<()> {
+fn compare_display_project() -> Result<(), Box<dyn std::error::Error>> {
     use egui::Key;
     use thd75_emu::Project;
     let ctx = Context::default();
@@ -711,7 +952,7 @@ fn compare_display_project() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn recording_checks_and_exports_without_overwriting() -> Result<()> {
+fn recording_checks_and_exports_without_overwriting() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Directory::temporary()?;
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
@@ -751,7 +992,7 @@ fn recording_checks_and_exports_without_overwriting() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn receive_aprs_position_in_lab_and_open_station_list() -> Result<()> {
+fn receive_aprs_position_in_lab_and_open_station_list() -> Result<(), Box<dyn std::error::Error>> {
     use egui::Key;
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
@@ -760,6 +1001,7 @@ fn receive_aprs_position_in_lab_and_open_station_list() -> Result<()> {
         PathBuf::from(env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?);
     setup.draft.boot = env::var_os("THD75_BOOT").map(PathBuf::from);
     setup.draft.paused = true;
+    setup.draft.dsp = DspMode::Reply;
     click(&ctx, &mut desktop, "Start radio")?;
     for key in [None, Some(Key::X), Some(Key::Num5)] {
         receive(&ctx, &mut desktop, key)?;
@@ -772,6 +1014,7 @@ fn receive_aprs_position_in_lab_and_open_station_list() -> Result<()> {
         click(&ctx, &mut desktop, button)?;
         receive(&ctx, &mut desktop, None).with_context(|| format!("after {button}"))?;
     }
+    let _status = locate(&ctx, &mut desktop, "AMBE 0x80 · simulated")?;
     click(&ctx, &mut desktop, "Done")?;
     let app = desktop.app.as_ref().context("missing popup")?;
     assert_eq!(app.activity.dsp_replies, before.dsp_replies + 1);
@@ -796,7 +1039,7 @@ fn receive_aprs_position_in_lab_and_open_station_list() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn playback_controls_and_manual_takeover() -> Result<()> {
+fn playback_controls_and_manual_takeover() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
     let setup = desktop.setup.as_mut().context("missing setup")?;
@@ -834,7 +1077,7 @@ fn playback_controls_and_manual_takeover() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn project_studio_edits_previews_and_exports() -> Result<()> {
+fn project_studio_edits_previews_and_exports() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = Context::default();
     let mut desktop = Desktop::new(None, &ctx)?;
     let setup = desktop.setup.as_mut().context("missing setup")?;
@@ -845,10 +1088,10 @@ fn project_studio_edits_previews_and_exports() -> Result<()> {
     }
     let started = std::time::Instant::now();
     while locate(&ctx, &mut desktop, "V1.03 startup LCD").is_err() {
-        ensure!(
+        check(
             started.elapsed() < std::time::Duration::from_secs(90),
-            "startup preview never appeared"
-        );
+            "startup preview never appeared",
+        )?;
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     for label in [

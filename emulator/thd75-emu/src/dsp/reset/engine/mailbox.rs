@@ -136,7 +136,8 @@ mod tests {
     }
 
     #[test]
-    fn setup_clears_only_the_high_bit_and_requires_zero_stores() -> Result<()> {
+    fn setup_clears_only_the_high_bit_and_requires_zero_stores()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut data = setup([0x25, 0x6f, 0x4d])?;
         let flags = [0xa5, 0x6f, 0xcd];
         check_setup(&data, 4, flags)?;
@@ -167,7 +168,8 @@ mod tests {
     }
 
     #[test]
-    fn sparse_copy_checks_each_address_value_and_the_masked_rewrite() -> Result<()> {
+    fn sparse_copy_checks_each_address_value_and_the_masked_rewrite()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut data = memory();
         for i in 0..72 {
             data.store(SOURCE + i, 1, 0x80 + u64::from(i))?;

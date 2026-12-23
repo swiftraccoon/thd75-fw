@@ -12,7 +12,10 @@ use std::{
 use thd75_emu::{HEIGHT, Screen, WIDTH};
 
 pub(super) fn create(root: &Path) -> Result<()> {
+    #[cfg(unix)]
     let mut builder = std::fs::DirBuilder::new();
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -402,7 +405,8 @@ mod tests {
     }
 
     #[test]
-    fn startup_changes_show_both_sides_and_escape_edited_values() -> Result<()> {
+    fn startup_changes_show_both_sides_and_escape_edited_values()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut report = Report::new(Path::new("."));
         report.dsp_changes("same\nevent 67", "same\nevent 66\n<tag>&")?;
         assert!(!report.body.contains("same"), "unchanged diagnostic");
@@ -413,7 +417,8 @@ mod tests {
     }
 
     #[test]
-    fn baseline_compares_added_removed_and_changed_observations() -> Result<()> {
+    fn baseline_compares_added_removed_and_changed_observations()
+    -> Result<(), Box<dyn std::error::Error>> {
         let old = Folder::new()?;
         let new = Folder::new()?;
         let mut rgb = vec![0; WIDTH * HEIGHT * 3];
@@ -465,7 +470,8 @@ mod tests {
     }
 
     #[test]
-    fn baseline_checks_images_even_for_unchanged_records() -> Result<()> {
+    fn baseline_checks_images_even_for_unchanged_records() -> Result<(), Box<dyn std::error::Error>>
+    {
         let old = Folder::new()?;
         let pixels = vec![0; WIDTH * HEIGHT * 3];
         let digest = Screen::exported_digest(&pixels, true)?;
@@ -493,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn baseline_rejects_paths_and_duplicate_rows() -> Result<()> {
+    fn baseline_rejects_paths_and_duplicate_rows() -> Result<(), Box<dyn std::error::Error>> {
         for text in ["../capture\tdata", "a\tdata\na\tdata", "missing tab", ""] {
             let folder = Folder::new()?;
             save(

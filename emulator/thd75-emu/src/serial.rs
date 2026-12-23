@@ -21,6 +21,7 @@ const STATUS: u64 = 0xc23d_8948;
 const UART0: u32 = 0x01c4_2000;
 const UART1: u32 = 0x01d0_c000;
 const UART2: u32 = 0x01d0_d000;
+const BUILT_IN_GPS: u64 = 0xc0c0_1100;
 const HISTORY: usize = 4096;
 
 mod controller;
@@ -33,9 +34,9 @@ mod input;
 pub struct Telemetry {
     /// Guest timer interrupts (IRQ 74), independent of wall-clock time.
     pub ticks: u32,
-    /// Mailbox packets sent by the ARM and acknowledged by the modeled DSP.
+    /// Mailbox packets sent by the ARM and acknowledged by the selected DSP.
     pub dsp_sent: u32,
-    /// Modeled replies consumed by the ARM.
+    /// DSP messages consumed by the ARM.
     pub dsp_replies: u32,
     /// Guest DSP startup timeouts.
     pub dsp_timeouts: u32,
@@ -53,7 +54,7 @@ pub struct Telemetry {
 
 impl crate::Radio {
     /// Return the current boot's activity without advancing the guest.
-    /// Only [`crate::DspMode::Reply`] services outbound UART and DSP traffic.
+    /// Both reply and firmware modes service outbound UART and DSP traffic.
     #[must_use]
     pub fn telemetry(&self) -> Telemetry {
         let state = self.cpu.get_data();
@@ -116,10 +117,18 @@ struct Transfer {
     bytes: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Service {
+    #[default]
+    Held,
+    UartOnly,
+    UartAndDsp,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Output {
     pending: VecDeque<Transfer>,
-    active: bool,
+    service: Service,
     counts: [u32; 2],
     bytes: [u64; 2],
     history: [Vec<u8>; 2],
@@ -231,17 +240,61 @@ pub(crate) fn install(cpu: &mut Cpu<'_>) -> Result<()> {
 /// Hold queued output until the startup sequence ends. Service completions
 /// only after the current interrupt has restored its interrupted context.
 pub(crate) fn activate(cpu: &mut Cpu<'_>) -> Result<()> {
-    cpu.get_data_mut().output.active = true;
+    cpu.get_data_mut().output.service = Service::UartAndDsp;
     irq::service(cpu)?;
+    // Menu 400 controls whether task 17 starts the GPS on UART1.
+    // UART0 must still drain the radio's startup commands in both cases.
+    let [radio, gps] = cpu.get_data().output.counts;
     ensure!(
-        cpu.get_data().output.counts.iter().all(|&count| count > 0),
-        "missing startup UART traffic"
+        radio > 0 && u32::from(gps > 0) == num(cpu, BUILT_IN_GPS, 1)?,
+        "startup UART traffic disagrees with radio or GPS state"
     );
     Ok(())
 }
 
 pub(crate) fn active(cpu: &Cpu<'_>) -> bool {
-    cpu.get_data().output.active
+    cpu.get_data().output.service != Service::Held
+}
+
+#[cfg(test)]
+pub(crate) fn modeled_dsp(cpu: &Cpu<'_>) -> bool {
+    service_dsp(cpu) && cpu.get_data().dsp.is_none()
+}
+
+pub(crate) fn service_dsp(cpu: &Cpu<'_>) -> bool {
+    cpu.get_data().output.service == Service::UartAndDsp
+}
+
+// irq::service normally drains both UART and DSP queues after every IRQ.
+// Keep both queues intact while a diagnostic runs the actual DSP. A
+// sequence that also triggers a UART transfer needs a separate handoff.
+pub(crate) fn defer(cpu: &mut Cpu<'_>, run: impl FnOnce(&mut Cpu<'_>) -> Result<()>) -> Result<()> {
+    with_service(cpu, Service::Held, run)
+}
+
+// Receiver tuning still needs UART interrupts. Keep the ARM's DSP
+// publications pending while collecting the guest's ADC level words.
+pub(crate) fn defer_dsp(
+    cpu: &mut Cpu<'_>,
+    run: impl FnOnce(&mut Cpu<'_>) -> Result<()>,
+) -> Result<()> {
+    with_service(cpu, Service::UartOnly, run)
+}
+
+fn with_service(
+    cpu: &mut Cpu<'_>,
+    service: Service,
+    run: impl FnOnce(&mut Cpu<'_>) -> Result<()>,
+) -> Result<()> {
+    let previous = std::mem::replace(&mut cpu.get_data_mut().output.service, service);
+    let result = run(cpu);
+    cpu.get_data_mut().output.service = previous;
+    result?;
+    ensure!(
+        cpu.get_data().output.pending.is_empty(),
+        "UART transfer pending after DSP diagnostic"
+    );
+    Ok(())
 }
 
 pub(crate) fn acknowledge(cpu: &mut Cpu<'_>) -> Result<bool> {
@@ -299,7 +352,53 @@ mod tests {
     use unicorn_engine::{Prot, RegisterARM};
 
     #[test]
-    fn transmitter_status_is_independent_per_uart() -> Result<()> {
+    fn receiver_capture_holds_only_dsp_and_restores_service_on_error()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut cpu = create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
+        cpu.get_data_mut().output.service = Service::UartAndDsp;
+        let result = defer_dsp(&mut cpu, |cpu| {
+            assert!(active(cpu), "UART service disabled during receiver capture");
+            assert!(!modeled_dsp(cpu), "modeled DSP could consume a command");
+            anyhow::bail!("interrupted capture")
+        });
+        assert_eq!(
+            result.err().context("lost capture failure")?.to_string(),
+            "interrupted capture"
+        );
+        assert!(modeled_dsp(&cpu), "modeled DSP still held after failure");
+        Ok(())
+    }
+
+    #[test]
+    fn deferred_irq_service_preserves_unexpected_uart_writes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut cpu = create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
+        cpu.get_data_mut().output.service = Service::UartAndDsp;
+        let result = defer(&mut cpu, |cpu| {
+            ensure!(!active(cpu), "automatic service still active");
+            cpu.get_data_mut().output.pending.push_back(Transfer {
+                channel: 9,
+                source: 0xc3e2_0000,
+                bytes: vec![42],
+            });
+            irq::service(cpu)
+        });
+        assert_eq!(
+            result
+                .err()
+                .context("ignored pending UART write")?
+                .to_string(),
+            "UART transfer pending after DSP diagnostic"
+        );
+        assert!(active(&cpu), "automatic service still deferred");
+        let pending = &cpu.get_data().output.pending;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending.front().context("lost UART write")?.bytes, [42]);
+        Ok(())
+    }
+
+    #[test]
+    fn transmitter_status_is_independent_per_uart() -> Result<(), Box<dyn std::error::Error>> {
         let mut cpu = create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
         cpu.mem_map(0x1000, 4096, Prot::ALL)?;
         cpu.mem_map(u64::from(UART0), 4096, Prot::READ | Prot::WRITE)?;
@@ -325,7 +424,8 @@ mod tests {
     }
 
     #[test]
-    fn shared_dma_acknowledges_only_the_pending_channel() -> Result<()> {
+    fn shared_dma_acknowledges_only_the_pending_channel() -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut cpu = create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
         cpu.mem_map(0x1000, 4096, Prot::ALL)?;
         cpu.mem_map(0x01c0_2000, 4096, Prot::READ | Prot::WRITE)?;

@@ -265,7 +265,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn boot_trace_checks_selected_input() -> Result<()> {
+    fn boot_trace_checks_selected_input() -> Result<(), Box<dyn std::error::Error>> {
         let mut trace = BootTrace {
             input: 12,
             ..BootTrace::default()
@@ -275,11 +275,12 @@ mod tests {
             trace.status(0x6000_a76c, SELECTOR + 3, 1, 0).is_err(),
             "accepted the default input"
         );
-        trace.status(0x6000_a76c, SELECTOR + 3, 1, 12)
+        Ok(trace.status(0x6000_a76c, SELECTOR + 3, 1, 12)?)
     }
 
     #[test]
-    fn boot_trace_requires_order_and_explicit_status_writes() -> Result<()> {
+    fn boot_trace_requires_order_and_explicit_status_writes()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut trace = BootTrace::default();
         assert!(trace.visit(0x6000_a86c).is_err());
         assert!(trace.visit(SITES[1]).is_err());
@@ -295,6 +296,6 @@ mod tests {
         trace.wrote_zero = true;
         assert!(trace.check_copy().is_err());
         trace.checked_markers = true;
-        trace.check_copy()
+        Ok(trace.check_copy()?)
     }
 }

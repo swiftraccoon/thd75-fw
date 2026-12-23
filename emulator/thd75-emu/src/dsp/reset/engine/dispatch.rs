@@ -233,7 +233,8 @@ mod tests {
     }
 
     #[test]
-    fn handoff_validates_both_the_new_task_and_the_previous_waiter() -> Result<()> {
+    fn handoff_validates_both_the_new_task_and_the_previous_waiter()
+    -> Result<(), Box<dyn std::error::Error>> {
         let cpu = blocked()?;
         assert_eq!(restored(&cpu)?, 1);
         assert_eq!(suspended(&cpu, 0, &[0])?, WAIT);
@@ -244,7 +245,8 @@ mod tests {
     }
 
     #[test]
-    fn each_suspension_excludes_exactly_the_accumulated_waiters() -> Result<()> {
+    fn each_suspension_excludes_exactly_the_accumulated_waiters()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut cpu = blocked()?;
         // The first suspended task shared priority 1 with NEXT. Its
         // removal leaves the ready mask and every other head unchanged.
@@ -283,7 +285,8 @@ mod tests {
     }
 
     #[test]
-    fn suspended_frame_and_wait_node_must_fit_and_link_both_ways() -> Result<()> {
+    fn suspended_frame_and_wait_node_must_fit_and_link_both_ways()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut cpu = blocked()?;
         for (address, invalid) in [
             (RECORD + 16, u32::MAX - 7),
@@ -325,7 +328,8 @@ mod tests {
     }
 
     #[test]
-    fn fresh_entry_follows_live_priority_and_queue_order() -> Result<()> {
+    fn fresh_entry_follows_live_priority_and_queue_order() -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut cpu = handoff()?;
         assert_eq!(restored(&cpu)?, 1);
         for mask in [0, 2, 0x23, 0x62, 0x1_0000] {
@@ -353,7 +357,8 @@ mod tests {
     }
 
     #[test]
-    fn fresh_entry_checks_each_restored_register_and_pipeline_state() -> Result<()> {
+    fn fresh_entry_checks_each_restored_register_and_pipeline_state()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut cpu = handoff()?;
         let saved = cpu.regs;
         for (bank, registers) in [

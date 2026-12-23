@@ -132,7 +132,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn channel_actions_are_strict_and_leave_regular_store_alone() -> Result<()> {
+    fn channel_actions_are_strict_and_leave_regular_store_alone()
+    -> Result<(), Box<dyn std::error::Error>> {
         for (input, expected) in [
             ("memories", Action::List),
             ("group:012:29", Action::Group(12, 29)),

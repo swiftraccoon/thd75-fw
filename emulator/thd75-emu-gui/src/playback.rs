@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::{self, Color32, Context, RichText, Ui};
+use thd75_emu::DspMode;
 use thd75_emu_cli::{Replay, Step};
 
 use super::{App, Pending, Request, Worker, check_input, panel};
@@ -95,6 +96,20 @@ impl Guide {
             file: None,
             script: Arc::new(Replay::desktop(text)?),
         })
+    }
+
+    // Only bundled lessons that supply decoded reports use the model.
+    // External scripts must agree with the mode selected by the user.
+    pub(super) fn default_dsp(&self) -> DspMode {
+        if self.file.is_none() && self.script.validate_dsp(DspMode::Firmware).is_err() {
+            DspMode::Reply
+        } else {
+            DspMode::Firmware
+        }
+    }
+
+    pub(super) fn validate_dsp(&self, dsp: DspMode) -> Result<()> {
+        self.script.validate_dsp(dsp)
     }
 
     pub(super) fn steps(&self) -> &[Step] {
@@ -365,19 +380,34 @@ impl App {
 mod tests {
     use super::*;
 
+    fn check(
+        condition: bool,
+        message: impl Into<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into().into())
+        }
+    }
+
     #[test]
-    fn isolate_desktop_replays() {
+    fn isolate_desktop_replays() -> Result<(), Box<dyn std::error::Error>> {
         for flag in ["--profile", "--capture-dir", "--record", "--compare"] {
             let args = ["stock", "--demo", "aprs", flag]
                 .into_iter()
                 .chain(matches!(flag, "--profile" | "--capture-dir").then_some("path"))
                 .map(Into::into);
-            assert!(crate::parse(args).is_err(), "allowed {flag} with a guide");
+            let _error = crate::parse(args)
+                .err()
+                .with_context(|| format!("allowed {flag} with a guide"))?;
         }
+        Ok(())
     }
 
     #[test]
-    fn guides_parse_and_do_not_advance_until_acknowledged() -> Result<()> {
+    fn guides_parse_and_do_not_advance_until_acknowledged() -> Result<(), Box<dyn std::error::Error>>
+    {
         let ctx = Context::default();
         for &(id, _, _) in DEMOS {
             let guide = Guide::demo(id)?;
@@ -399,7 +429,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn backward_across_a_power_cycle_restores_the_initial_radio() -> Result<()> {
+    fn backward_across_a_power_cycle_restores_the_initial_radio()
+    -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?;
         let (mut source, _) =
             crate::parse([dir, "--demo".into(), "first-steps".into()].into_iter())?;
@@ -413,7 +444,7 @@ mod tests {
         app.check_playback(&ctx)?;
         app.seek(&ctx, 0)?;
         let frame = check_input(&mut app, &ctx, None)?;
-        ensure!(frame.screen.rgb == home, "Home changed after restart");
+        check(frame.screen.rgb == home, "Home changed after restart")?;
         Ok(())
     }
 }

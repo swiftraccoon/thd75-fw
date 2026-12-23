@@ -10,7 +10,7 @@ under a `0.x` minor-version-as-breaking-change policy until `1.0.0`.
 
 ### Added
 
-- The [Rust emulator](emulator/README.md) supports menu editing, all 22
+- The [Rust emulator](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/README.md) supports menu editing, all 22
   keypad switches, held keys, the rotary encoder, A/B tuning and memory
   channels. The GUI and CLI can share a saved virtual radio with
   `--profile` and test edited V1.03 sections with `--patched`.
@@ -35,8 +35,8 @@ under a `0.x` minor-version-as-breaking-change policy until `1.0.0`.
 - Inspect guest state, rewind a temporary radio and reload edited sections.
   English menu title changes can take effect while the firmware runs.
   CLI `--replay` reads action files such as the included
-  [band scan](emulator/scenarios/band-scan.txt) and
-  [priority scan](emulator/scenarios/priority.txt).
+  [band scan](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/scenarios/band-scan.txt) and
+  [priority scan](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/scenarios/priority.txt).
 - The emulator models the calendar, receiver readiness and meter inputs,
   runtime DSP mailbox traffic, UARTs and settings-sector rotation.
   The CLI reports peripheral activity with `--stats`.
@@ -47,50 +47,105 @@ under a `0.x` minor-version-as-breaking-change policy until `1.0.0`.
   preview `orange-on-black` and `pf-screen-capture` in memory.
 - **Tools → Memories** manages channels, scan lockouts, linked groups
   and 50 program scan ranges. The desktop also supports a draggable
-  dial and adjustable keypad width. [Panel controls](emulator/PANEL.md)
+  dial and adjustable keypad width. [Panel controls](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/PANEL.md)
   include timed holds, paired switches and drafts for 13 text editors.
 - **Tools → SD card** and `--sd-list`, `--sd-get` and `--sd-put` browse
   and transfer individual files. Imports remount the virtual card.
-  [Menu 812](emulator/README.md#import-a-repeater-list) imports repeater
+  [Menu 812](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/README.md#import-a-repeater-list) imports repeater
   lists and retains the guest's DR selections across restarts.
-- [Tools → Lab](emulator/LAB.md) schedules named stations and GPS routes,
+- [Tools → Lab](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/LAB.md) schedules named stations and GPS routes,
   supplies battery samples and models CTCSS and DCS detection. Simulated
   APRS positions reach the firmware's popup and Station List.
-- [Display projects](emulator/PROJECTS.md) combine PF screen capture
+- [Display projects](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/PROJECTS.md) combine PF screen capture
   with custom colors, icon previews and English titles. Both frontends
   open TOML recipes and compare them against stock V1.03.
-- [GUI recordings](emulator/README.md#record-and-verify-a-session) save
+- [GUI recordings](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/README.md#record-and-verify-a-session) save
   replay scripts with checks for the LCD, tuning and storage. CLI
   `expect:` actions stop at the first unexpected result.
-- [Virtual backup tools](emulator/README.md#compare-and-combine-virtual-backups)
+- [Virtual backup tools](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/README.md#compare-and-combine-virtual-backups)
   preview and compare two V1.03 backups. Select channels, group links
   and the startup message to copy. A disposable guest verifies the merge.
 - **Learn** offers guided playback with step, pause, restart, back and
   manual takeover. Both front ends share the replay grammar and checks.
-- [Virtual receivers](emulator/README.md#run-several-receivers) can share
+- [Virtual receivers](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/README.md#run-several-receivers) can share
   scheduled stations and decoded APRS or D-STAR reports. The firmware
   handles moving stations, messages, acknowledgments, objects, weather,
   telemetry and DIRECT call displays.
-- [Display projects](emulator/PROJECTS.md) support startup graphics,
+- [Display projects](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/PROJECTS.md) support startup graphics,
   positioned logos, icon replacement, editable ASCII glyphs, virtual PF
   assignments, guest startup previews and local patch manifest export.
-- [Regression reports](emulator/SURVEY.md) cover 221 menu titles, 16
+- [Regression reports](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/SURVEY.md) cover 221 menu titles, 16
   startup inputs, power cycles and peripheral checks. Compare a saved
   baseline, an edited build or a V1.03 BMP in local HTML with pixel masks.
-- [DSP diagnostics](emulator/DSP.md) trace task switches, mailbox
-  deliveries, voice and AMBE checks and the first DDR callback selection.
-  Open **Tools → Execution** or run `dsp-info` to see how simulated DMA
-  completions trigger the service call. A separate run with scheduling
-  unlocked checks all 20 bytes against the modeled startup reply.
-  The emulator still supplies the ready flag.
-- Runtime status, tone, APRS and D-STAR events use header routines from
-  the loaded DSP image. The emulator supplies the payloads and timing.
+- [Run the DSP alongside the ARM](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#run-the-dsp-in-a-radio-session)
+  through tuning, scans, power cycles and [band B mode changes](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#cycle-the-receive-modes).
+  The two processors keep running beyond 1,000 audio blocks.
+- [Tools → Audio](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#listen-to-a-receive-test) connects up to
+  two local stations to the firmware receiver. Try FM, CTCSS, DCS,
+  AM, LSB, USB and CW or loop a mono 48 kHz PCM16 WAV. Adjust the
+  receive equalizer, band B filters, CW pitch and CW reverse from the
+  keypad. Speaker output is opt-in. **Listen for 2 s** buffers playback
+  on slower hosts. The CLI exports the running receiver with `--dsp-audio`.
+- Menu 102 selects the USB output source (AF, IF or Detect) in single-band B
+  operation. AF and Detect follow squelch, IF is carrier-independent, and the
+  setting persists through power cycle, reload and profile reopen in
+  `DspMode::Timeout` and cold boot in `DspMode::Firmware` and `DspMode::Reply`.
+  The guest IF output is a low-level baseband residual.
+- [Press and release PTT](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#key-the-transmitter) from the
+  CLI or Rust API to exercise the firmware's transmit setup offline.
+  `Radio::set_ptt` takes `PttState::Down` or `PttState::Up` and documents
+  its preconditions and partial state. Microphone modulation remains unverified.
+- The [receiver tests](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#run-the-dsp-in-a-radio-session)
+  cover narrow FM, mixed FM and AM, scanning and sustained dual reception.
+- [Compare two receive WAVs](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/CALIBRATION.md) offline to measure
+  delay, gain and filter response. The example requires regular WAV files
+  and documents its exit statuses.
+- **Tools → Lab** and CLI `--stats` show the active DSP startup status.
+  Stock V1.03 reaches Home with the AMBE ready bit clear. Its updater
+  omits the separate digital voice resource.
+- [DSP diagnostics](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#run-the-startup-handshake) trace the
+  DDR worker, device setup, alternating DMA buffers and startup audio calls.
+  Run `dsp-handshake` or choose **Tools → Execution → DSP handshake** to
+  follow three DSP messages and twelve ARM commands through Home in a
+  disposable guest. The report includes acknowledgments from both
+  processors, the AMBE check, settings writes and twelve tagged audio
+  frames after Home. [`dsp-stream`](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#follow-the-next-twelve-frames)
+  compares the selected audio source with a separate loopback run while
+  the first message waits for the ARM. [`dsp-receive`](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#trace-the-receive-channels)
+  compares both channels with and without Monitor, follows the ARM and
+  DSP through retuning, then checks the serial audio response to a
+  band A impulse before, during and after carrier loss.
+- [Step a temporary DSP receiver](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#step-the-dsp-receiver)
+  in the GUI. Drop or restore the carrier and inject impulses while
+  both processors keep running. Compare serial output across builds
+  with `dsp-continuous` or script your own sequence with `dsp-run`.
+  Export the serial samples with `--dsp-wav` or listen to a scaled
+  copy with `--dsp-wav-normalized`.
+- In `--reply` mode, simulated status, tone, APRS and D-STAR events use
+  header routines from the DSP image. The emulator supplies payloads and timing.
   Test CTCSS and DCS with generated signals or local WAV files. Set
   the calendar and supply raw battery, thermistor and DC inputs.
-- [Recording monitors](emulator/DSP.md#monitor-a-recording) export a
+- [Recording monitors](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#monitor-a-recording) export a
   WAV with silence wherever the modeled receiver closes. D-STAR calls
   use externally decoded PCM and can include archived short messages.
-- [Backup checks](emulator/README.md#find-a-compatible-virtual-startup-input)
+- [Menu 301 and 302](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#record-with-menus-301-and-302)
+  record the guest's 16 kHz mono PCM16 WAV on either band from a
+  `--dsp-audio` input such as generated tones. Export the file from the
+  virtual card with `--sd-list` and `--sd-get`. Only complete 1 s buffers
+  are kept. Menu 300 lists and plays the file. The first recorded chunk
+  is overwritten, so the first playback second has no first tone and is
+  near-silence rather than exact zeros.
+- Generated [D-STAR GMSK headers](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#recreate-the-d-star-header-demo)
+  show `DIRECT` callsigns on both bands for valid PFCS, correct one
+  flipped encoded symbol and stay on Home for damaged PFCS. Audio is
+  silent and no decoded voice is claimed.
+- The [Bell 202 APRS demo](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/DSP.md#recreate-the-bell-202-aprs-demo)
+  decodes generated frames through the guest DSP, rejects damaged FCS and
+  wraps the 4096-byte ring on the 81st 51-byte frame. The 9600 bps path
+  writes the decoded payload, separator and idle-line bytes to the source
+  ring, but the guest does not yet accept the frame. The cause remains
+  unknown.
+- [Backup checks](https://github.com/swiftraccoon/thd75-fw/blob/main/emulator/README.md#find-a-compatible-virtual-startup-input)
   show likely startup inputs. `--check-config-all` runs menu 810 on all
   16 inputs and can compare the two startup paths.
 - `--match-home` fits the guest clock, battery and signal levels to a
@@ -99,9 +154,11 @@ under a `0.x` minor-version-as-breaking-change policy until `1.0.0`.
 
 ### Changed
 
-- The GUI and CLI now enable modeled DSP replies by default for tuning.
-  Use `--timeout` for the previous startup behavior. The local LCD stream
-  adds `Editor` and `Panel` views and reports Enter availability on items.
+- Ordinary GUI, CLI and `Radio::start` sessions now execute DSP firmware
+  by default. Select `--reply` for simulated reports or `--timeout` for
+  the startup timeout. Built-in lessons select the DSP mode they need.
+- The local LCD stream adds `Editor` and `Panel` views and reports Enter
+  availability on items.
 
 ### Fixed
 
@@ -114,6 +171,8 @@ under a `0.x` minor-version-as-breaking-change policy until `1.0.0`.
   overwrite a stored frequency with the current VFO tuning.
 - Remounting the virtual SD card with FM Radio Mode enabled now waits
   for the firmware's deferred settings write before checking the remount.
+- Corrected the Windows snapshot memory-region check and directory setup in
+  the CLI gallery and tests.
 
 ## [0.3.2] - 2026-12-15
 

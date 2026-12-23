@@ -10,7 +10,7 @@ memory and never writes an updater or contacts a radio.
 From the `emulator/` directory, use the [release build](README.md#start-the-desktop-app).
 
 ```sh
-./target/release/thd75-emu-gui ../ref/extracted --project projects/ocean.toml --compare
+./target/release/thd75-emu-gui "$THD75_SECTIONS" --project projects/ocean.toml --compare
 ```
 
 The two temporary radios start paused at Home. Press **M** to see
@@ -30,7 +30,7 @@ To compare from the command line, run the [Ocean recipe](projects/ocean.toml)
 with the menu 906 replay.
 
 ```sh
-./target/release/thd75-emu-cli ../ref/extracted \
+./target/release/thd75-emu-cli "$THD75_SECTIONS" \
   --compare-project projects/ocean.toml --replay scenarios/orange.txt
 ```
 
@@ -107,7 +107,7 @@ text positions are unchanged.
 
 ### PF assignments
 
-Choose a temporary radio with **DSP reply**. Front PF1 and PF2 and
+Choose a temporary radio with **DSP firmware** or **DSP reply**. Front PF1 and PF2 and
 Mic PF1–PF3 can select Battery Level, Balance, LCD Brightness or Screen
 Capture. The microphone keys also offer MENU, UP and DOWN. Enable
 **PF screen capture** for capture on a front key. The patch extends
@@ -116,7 +116,7 @@ the front decoders. Menus 940 and 941 still stop at M.IN.
 For a direct test, use [capture.toml](projects/capture.toml).
 
 ```sh
-./target/release/thd75-emu-cli ../ref/extracted \
+./target/release/thd75-emu-cli "$THD75_SECTIONS" \
   --project projects/capture.toml pf1 --sd-list /KENWOOD/TH-D75/CAPTURE
 ```
 

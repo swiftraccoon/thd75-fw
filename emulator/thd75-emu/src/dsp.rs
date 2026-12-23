@@ -1,19 +1,57 @@
 // Copyright (C) 2026 Swift Raccoon
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! V1.03 DSP diagnostics and offline tone analysis. The simulated mailbox
-//! still drives the radio. No host audio device or native DSP core is used.
+//! V1.03 DSP execution, receiver diagnostics and offline tone analysis.
+//! The core returns raw serial samples. Only the GUI can open a speaker.
 
+pub(crate) mod ambe;
 mod audio;
+mod receiver;
+pub use crate::peer::Receiver;
+pub use receiver::{Block, BlockDigest, serial_pcm};
 mod reset;
 pub(crate) use reset::runtime_header;
 
 use crate::machine::{Cpu, current, hook};
 use crate::{Radio, images::digest};
 use anyhow::{Context as _, Result, ensure};
-pub use audio::{AudioGate, AudioSpan, MAX_WAV_BYTES, MonitoredAudio};
+pub use audio::{AudioGate, AudioSpan, MAX_WAV_BYTES, MonitoredAudio, receiver_pcm16};
 use std::fmt::Write as _;
 use unicorn_engine::{HookType, RegisterARM};
+
+/// Read-only diagnostics available in both emulator front ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Probe {
+    /// Trace DSP startup and inspect the mailbox and tone tables.
+    Startup,
+    /// Trace ARM and DSP startup traffic, then test the audio path at Home.
+    Handshake,
+    /// Compare twelve follow-up DMA cycles with an isolated loopback run.
+    Stream,
+    /// Compare DSP output at Home with the result of pressing Monitor on band A.
+    Receive,
+    /// Measure buffered serial audio while the ARM and DSP handle a carrier change.
+    Continuous,
+}
+
+impl Probe {
+    /// Run on the loaded images without advancing the radio. See
+    /// [`Radio::dsp_report`], [`Radio::dsp_handshake`], [`Radio::dsp_stream`],
+    /// [`Radio::dsp_receive`] and [`Radio::dsp_continuous`] for examples.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the selected probe's firmware and execution checks.
+    pub fn run(self, radio: &Radio) -> Result<String> {
+        match self {
+            Self::Startup => radio.dsp_report(),
+            Self::Handshake => radio.dsp_handshake(),
+            Self::Stream => radio.dsp_stream(),
+            Self::Receive => radio.dsp_receive(),
+            Self::Continuous => radio.dsp_continuous(),
+        }
+    }
+}
 
 /// ARM destination, file offset and byte count. Shared with the live transfer
 /// check at 0xC00BCE90, before task 15 reuses shared RAM for mailboxes.
@@ -75,8 +113,8 @@ fn word(data: &[u8], offset: usize) -> Result<u32> {
 impl Radio {
     /// Report actual task 15 writes and per-segment SHA-256 digests,
     /// then trace DSP tasks, the queued message and resource checks.
-    /// A separate service call publishes the queued packet on private RAM.
-    /// Both probes work in timeout mode and leave the running ARM alone.
+    /// Compare the INT8 and direct service paths on private RAM.
+    /// This works in timeout mode and leaves the running ARM alone.
     ///
     /// ```no_run
     /// # fn inspect(radio: &thd75_emu::Radio) -> anyhow::Result<()> {
@@ -88,8 +126,9 @@ impl Radio {
     /// # Errors
     ///
     /// Rejects an incomplete startup trace, unidentified reset sequence,
-    /// malformed records, invalid task switches, unexpected mailbox stores
-    /// or inconsistent tone tables.
+    /// malformed records, invalid task switches, unexpected mailbox stores,
+    /// an inconsistent AMBE resource, footer or payload copy, or inconsistent
+    /// tone tables.
     pub fn dsp_report(&self) -> Result<String> {
         let data = &self.images.dsp;
         let tag = field::<12>(data, 0x5fff0)?;
@@ -128,18 +167,12 @@ impl Radio {
                 digest(segment)
             )?;
         }
-        // Initializer 15 copies the unpopulated 0x60700000 NOR
-        // window to DDR. Check its footer before passing it to the DSP.
-        let footer: [u8; 32] = self
+        // Initializer 15 copies the 192 KiB 0x60700000 NOR window to
+        // DDR. Pass the complete resource to the DSP.
+        let resource = self
             .cpu
-            .mem_read_as_vec(0xc3b2_ffe0, 32)?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("short AMBE footer"))?;
-        ensure!(
-            footer == [0xff; 32],
-            "unexpected AMBE resource in ARM memory"
-        );
-        let init = reset::inspect(data, entry.value, &self.images.data, footer)?;
+            .mem_read_as_vec(u64::from(ambe::RESOURCE_BASE), ambe::RESOURCE_SIZE)?;
+        let init = reset::inspect(data, entry.value, &self.images.data, &resource)?;
         writeln!(
             result,
             "Reset prefix  {} instructions  B15={:#010x}  B14={:#010x}  branch={:#010x}  A4={:#010x}",
@@ -168,10 +201,26 @@ impl Radio {
 // supplies IRQ 30 separately to a new ARM guest with disposable settings.
 #[cfg(test)]
 pub(crate) fn startup_reply(images: &crate::Images) -> Result<([u8; 20], u8)> {
-    let result = reset::inspect(&images.dsp, 0x1180_0000, &images.data, [0xff; 32])?;
+    let result = reset::inspect(&images.dsp, 0x1180_0000, &images.data, &ambe::erased())?;
     let reply = result.progress.service.context("no DSP publication")?;
     Ok((reply.packet, reply.ready))
 }
+
+// The entire INFO block travels with the interrupt-driven publication.
+pub(crate) struct Reply {
+    pub(crate) packet: [u8; 20],
+    pub(crate) info: [u8; 16],
+    pub(crate) completions: usize,
+}
+
+pub(crate) use reset::{
+    APRS_RING, APRS_RING_BYTES, Link, Pins, aprs_ring, handshake as interrupt_reply,
+    stream as stream_report,
+};
+#[cfg(test)]
+pub(crate) use reset::{
+    PLAYBACK, PLAYBACK_BUFFER_BYTES, RECORDING_BUFFER_BYTES, RECORDING_BYTES, RECORDING_DDR,
+};
 
 #[cfg(test)]
 mod tests;

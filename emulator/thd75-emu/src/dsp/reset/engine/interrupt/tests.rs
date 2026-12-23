@@ -6,11 +6,29 @@ use super::{
     vector::{ICR, IPR, LINK},
     word,
 };
-use crate::dsp::reset::prefix;
+use crate::dsp::reset::{initialized, packet, prefix};
 use anyhow::{Context as _, Result};
 use std::{env, path::PathBuf};
 
-fn snapshot() -> Result<Cpu> {
+pub(super) fn source_one() -> Result<Cpu> {
+    let path = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
+    let data = std::fs::read(path.join("DATA_00E0_0x00E00000.bin"))?;
+    let voice = std::fs::read(path.join("DATA_0160_0x01600000.bin"))?;
+    let (mut cpu, _, _) = initialized(&data, packet::BASE, &voice, &crate::dsp::ambe::erased())?;
+    // The section lacks the ARM startup edits. Supply the source
+    // and gain observed in the disposable V1.03 ARM snapshot.
+    cpu.memory.store(0x8000_0421, 1, 1)?;
+    cpu.memory.store(0x8000_0471, 1, 0x18)?;
+    Ok(cpu)
+}
+
+pub(super) fn snapshot() -> Result<Cpu> {
+    let mut cpu = before_exit()?;
+    cpu.idle_task()?;
+    Ok(cpu)
+}
+
+pub(super) fn before_exit() -> Result<Cpu> {
     let path = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
     let bytes = std::fs::read(path.join("DATA_00E0_0x00E00000.bin"))?;
     let voice = std::fs::read(path.join("DATA_0160_0x01600000.bin"))?;
@@ -19,15 +37,19 @@ fn snapshot() -> Result<Cpu> {
     cpu.footer = Some([0xff; 32]);
     cpu.until(0x1182_20c0)?;
     cpu.start_tasks()?;
+    let _worker = cpu.ddr()?;
+    cpu.table_setup()?;
+    cpu.audio_startup()?;
     Ok(cpu)
 }
 
 #[test]
-fn completion_registers_require_one_ordered_read_and_clear() -> Result<()> {
+fn completion_registers_require_one_ordered_read_and_clear()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut cpu = Cpu::start(&[], &prefix::Trace::default())?;
     assert!(cpu.read_data(IPR, 4).is_err());
     assert!(cpu.write_data(ICR, 4, 1).is_err());
-    cpu.completion = Some(Completion::Pending(1, 0x4440));
+    cpu.completion = Some(Completion::Pending(1, 0x4420));
     assert!(cpu.read_data(IPR, 2).is_err());
     assert!(cpu.write_data(ICR, 4, 1).is_err());
     assert_eq!(cpu.read_data(IPR, 4)?, 1);
@@ -38,7 +60,7 @@ fn completion_registers_require_one_ordered_read_and_clear() -> Result<()> {
     cpu.write_data(ICR, 4, 1)?;
     assert!(cpu.write_data(ICR, 4, 1).is_err());
     assert!(cpu.read_data(LINK, 4).is_err());
-    assert_eq!(cpu.read_data(LINK, 2)?, 0x4440);
+    assert_eq!(cpu.read_data(LINK, 2)?, 0x4420);
     assert!(cpu.read_data(LINK, 2).is_err());
     assert!(cpu.memory.changes.is_empty(), "EDMA leaked into RAM");
     Ok(())
@@ -46,9 +68,9 @@ fn completion_registers_require_one_ordered_read_and_clear() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn unrelated_interrupt_does_not_acknowledge_or_run_the_callback() -> Result<()> {
+fn unrelated_interrupt_does_not_acknowledge_or_run_the_callback()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut cpu = snapshot()?;
-    let _entry = cpu.prepare_completion()?;
     let before = cpu.regs;
     let start = cpu.memory.changes.len();
     let _vector = cpu.enter_completion(2, 0x4400)?;
@@ -58,6 +80,8 @@ fn unrelated_interrupt_does_not_acknowledge_or_run_the_callback() -> Result<()> 
     );
     assert!(cpu.write_data(ICR, 4, 1).is_err());
     cpu.finish_interrupt(&before)?;
+    assert_eq!(cpu.pc, super::WAKING);
+    cpu.resume_idle()?;
     assert_eq!(cpu.memory.load(GATE, 8)?, 0x0000_ffff_0000_0001);
     assert_eq!(word(&cpu.memory, SWI_READY)?, 0);
     assert!(
@@ -69,6 +93,7 @@ fn unrelated_interrupt_does_not_acknowledge_or_run_the_callback() -> Result<()> 
                 && !(SWI_READY..SWI_READY + 4).contains(&a)),
         "spurious completion dispatched a software interrupt"
     );
+    let before = cpu.regs;
     cpu.regs.ier &= !0x100;
     assert!(cpu.enter_completion(1, 0x4400).is_err());
     cpu.regs = before;
@@ -85,21 +110,31 @@ fn unrelated_interrupt_does_not_acknowledge_or_run_the_callback() -> Result<()> 
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn both_links_split_all_words_and_countdown_comes_from_guest() -> Result<()> {
+fn both_links_split_all_words_and_countdown_comes_from_guest()
+-> Result<(), Box<dyn std::error::Error>> {
     let base = snapshot()?;
     let post = base.progress.post.as_ref().context("missing post")?;
-    for (link, source, count) in [(0x4400, 0x1182_cbb8, 6_u8), (0x4440, 0x1182_c978, 3)] {
+    for (link, source, count) in [(0x4400, 0x1182_cbb8, 6_u8), (0x4420, 0x1182_c978, 3)] {
         let mut cpu = base.clone();
         // MVK.L1 count,A7. Change the loaded constant, leaving the
         // actual interrupt, counter and indirect service calls intact.
         cpu.memory
             .store(0x1181_49fa, 2, 0x07a6 | (u64::from(count) << 13))?;
-        for i in 0..144_u32 {
-            cpu.memory.store(source + i * 4, 4, u64::from(i + 1))?;
+        let mut frame = [0; 144];
+        for (x, n) in frame.iter_mut().zip(1..) {
+            *x = n;
         }
-        let irq = cpu.completions(post, link)?;
+        let (irq, interrupted) = cpu.completions(post, &frame)?;
+        assert_eq!(irq.links.last(), Some(&link));
+        assert!(
+            irq.links
+                .windows(2)
+                .all(|pair| matches!(pair, [0x4420, 0x4400] | [0x4400, 0x4420]))
+        );
         assert_eq!(irq.countdown, (0..count).rev().collect::<Vec<_>>());
         assert_eq!(irq.source, source);
+        assert_eq!(irq.nonzero, 0);
+        assert_eq!(irq.tx_links.last(), Some(&(link + 0x40)));
         assert_eq!(irq.nodes, [0x1183_9280, 0x1183_92a0]);
         assert_eq!(irq.builders, [0x8000_5b20, 0x8000_69c0]);
         for (lane, channel) in (0..).zip([0, 3, 1, 4, 2, 5]) {
@@ -110,13 +145,31 @@ fn both_links_split_all_words_and_countdown_comes_from_guest() -> Result<()> {
         }
         assert_eq!(cpu.pc, 0x1181_4c1c);
         assert_eq!(cpu.signals, None);
+        // Keep these tagged samples in the lanes through all four
+        // audio calls. Odd and even countdowns select opposite TX sets.
+        let changes = cpu.memory.changes.len();
+        let groups = cpu.progress.packets;
+        assert!(cpu.sample_calls()?.is_none(), "unexpected open DSP channel");
+        let output = if link == 0x4400 {
+            0x1182_c7f8
+        } else {
+            0x1182_c678
+        };
+        assert_eq!(cpu.output_frame()?, output);
+        assert_eq!(output, irq.drained);
+        let notification = cpu.resume_receiver(post, irq.nodes, &interrupted)?;
+        let publication = cpu.publish(post, groups, changes, 1)?;
+        assert_eq!(publication.packet, crate::peer::STARTUP_PACKET);
+        cpu.resume_interrupted(&interrupted, notification[0])?;
+        assert_eq!(cpu.pc, super::WAKING);
     }
     Ok(())
 }
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn broken_interrupt_route_or_incomplete_stores_fail_locally() -> Result<()> {
+fn broken_interrupt_route_or_incomplete_stores_fail_locally()
+-> Result<(), Box<dyn std::error::Error>> {
     let base = snapshot()?;
     let post = base.progress.post.as_ref().context("missing post")?;
     // MVK.S1 0xc960,A3 points at the other zero-filled input buffer.
@@ -138,6 +191,14 @@ fn broken_interrupt_route_or_incomplete_stores_fail_locally() -> Result<()> {
         0x1181_4ad4, // load countdown
         0x1182_2344, // store to lane zero
         0x1181_4c18, // service call
+        0x1181_4d10, // audio capture call
+        0x1181_4d18, // both channels
+        0x1181_4d20, // mixer
+        0x1181_4d24, // final audio call
+        0x1182_6654, // masked PCM pointer setup
+        0x1181_4d4c, // epilogue call
+        0x1180_f874, // packet sequence store
+        0x1180_f8c0, // CHIPSIG
     ] {
         let mut cpu = base.clone();
         let parallel = cpu.memory.load(address, 4)? & 1;
@@ -147,5 +208,47 @@ fn broken_interrupt_route_or_incomplete_stores_fail_locally() -> Result<()> {
             "accepted damaged DSP path at {address:#010x}"
         );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires local V1.03 sections"]
+fn audio_notification_follows_the_service_request_before_interrupt_return()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut cpu = snapshot()?;
+    let post = cpu.progress.post.clone().context("missing post")?;
+    let (deferred, interrupted) = cpu.completions(&post, &[0; 144])?;
+    let changes = cpu.memory.changes.len();
+    let groups = cpu.progress.packets;
+    assert!(cpu.sample_calls()?.is_none(), "unexpected open DSP channel");
+    assert_eq!(cpu.output_frame()?, 0x1182_c7f8);
+    for (address, width) in [
+        (post.mailbox + 0x34, 2),
+        (super::LOCK + 8, 4),
+        (0x1183_92c4, 4),
+    ] {
+        let mut damaged = cpu.clone();
+        damaged.memory.store(address, width, 0)?;
+        assert!(
+            damaged
+                .resume_receiver(&post, deferred.nodes, &interrupted)
+                .is_err(),
+            "accepted missing {address:#x}"
+        );
+        assert_eq!(damaged.signals, None);
+    }
+    let notification = cpu.resume_receiver(&post, deferred.nodes, &interrupted)?;
+    assert_eq!(notification, [0x1183_92c0, 0x8000_6820]);
+    assert_eq!(cpu.signals, None);
+    let reply = cpu.publish(&post, groups, changes, 1)?;
+    assert_eq!(reply.packet, crate::peer::STARTUP_PACKET);
+    assert_eq!(reply.ready, 1);
+    assert_eq!(cpu.signals, Some(2));
+    cpu.resume_interrupted(&interrupted, notification[0])?;
+    assert_eq!(cpu.pc, super::WAKING);
+    assert!(cpu.completion.is_none());
+    assert_eq!(word(&cpu.memory, post.ring + 40)?, notification[1]);
+    assert_eq!(word(&cpu.memory, 0x1183_eb6c)?, 2);
+    assert_eq!(word(&cpu.memory, post.ring + 20)?, deferred.builders[0]);
     Ok(())
 }

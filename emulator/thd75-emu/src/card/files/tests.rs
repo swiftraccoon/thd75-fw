@@ -13,7 +13,7 @@ use crate::{
 use std::{env, path::PathBuf};
 
 #[test]
-fn long_names_preserve_data_and_reject_shadowing() -> Result<()> {
+fn long_names_preserve_data_and_reject_shadowing() -> Result<(), Box<dyn std::error::Error>> {
     let stamp = stamp("2026-12-14 13:21:58")?;
     assert_eq!(stamp, [0xbd, 0x6a, 0x8e, 0x5d]);
     let bytes = vec![0xa5; CLUSTER * 2 + 1];
@@ -72,7 +72,7 @@ fn long_names_preserve_data_and_reject_shadowing() -> Result<()> {
 }
 
 #[test]
-fn corrupt_names_and_allocations_fail_closed() -> Result<()> {
+fn corrupt_names_and_allocations_fail_closed() -> Result<(), Box<dyn std::error::Error>> {
     let mut disk = Volume::open(&blank()?)?.insert("/name.ext", b"data", [0; 4])?;
     for (sector, index) in [
         (START, 13),     // sectors per cluster
@@ -100,7 +100,8 @@ fn corrupt_names_and_allocations_fail_closed() -> Result<()> {
 }
 
 #[test]
-fn directory_growth_can_split_a_long_name_over_two_clusters() -> Result<()> {
+fn directory_growth_can_split_a_long_name_over_two_clusters()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut disk = blank()?;
     let entry = sector_mut(&mut disk, ROOT)?;
     entry[..11].copy_from_slice(b"FOLDER     ");
@@ -135,7 +136,7 @@ fn stock() -> Result<Radio> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn guest_captures_survive_import_and_restart() -> Result<()> {
+fn guest_captures_survive_import_and_restart() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock()?;
     radio.assign_capture(MicKey::Pf1)?;
     let bmp = radio.capture(MicKey::Pf1)?;
@@ -159,7 +160,8 @@ fn guest_captures_survive_import_and_restart() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn backup_on_the_inserted_card_is_visible_in_guest_menu_810() -> Result<()> {
+fn backup_on_the_inserted_card_is_visible_in_guest_menu_810()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut first = stock()?;
     first.tune(145_500)?;
     first.store_memory(12)?;
@@ -205,7 +207,8 @@ fn repeater_list(rows: &str) -> Vec<u8> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn repeater_import_uses_the_column_for_the_startup_input() -> Result<()> {
+fn repeater_import_uses_the_column_for_the_startup_input() -> Result<(), Box<dyn std::error::Error>>
+{
     let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("stock extraction")?);
     let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
     let mut rows = String::new();
@@ -247,7 +250,7 @@ fn repeater_import_uses_the_column_for_the_startup_input() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn guest_imports_a_synthetic_repeater_list_at_menu_812() -> Result<()> {
+fn guest_imports_a_synthetic_repeater_list_at_menu_812() -> Result<(), Box<dyn std::error::Error>> {
     let list = repeater_list(concat!(
         "1\tTest\t1\tLab\t1\tBench\tN0LAB  B\tN0LAB  G\tOff\tAzureTest\tRoom1\t",
         "438.5\t-\t5\tDigital\tOff\tOff\tInvalid\t0\t0\tN\t0\t0\tE\t+00:00\tOn\tOn\tOn\tZZZ\tLAB\t\r\n",
@@ -335,7 +338,7 @@ fn guest_imports_a_synthetic_repeater_list_at_menu_812() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn unarmed_card_detect_restores_pre_import_state() -> Result<()> {
+fn unarmed_card_detect_restores_pre_import_state() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock()?;
     word(&mut radio.cpu, CARD_PIN + 12, 0)?;
     let before = radio.frame_digest()?;
@@ -365,9 +368,12 @@ impl Drop for TempDir {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn explicit_host_paths_never_replace_existing_files() -> Result<()> {
+fn explicit_host_paths_never_replace_existing_files() -> Result<(), Box<dyn std::error::Error>> {
     let path = env::temp_dir().join(format!("thd75-card-{}", std::process::id()));
+    #[cfg(unix)]
     let mut builder = fs::DirBuilder::new();
+    #[cfg(not(unix))]
+    let builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -403,7 +409,8 @@ fn explicit_host_paths_never_replace_existing_files() -> Result<()> {
 }
 
 #[test]
-fn full_root_can_reuse_deleted_slots_without_hiding_later_files() -> Result<()> {
+fn full_root_can_reuse_deleted_slots_without_hiding_later_files()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut disk = blank()?;
     let root = disk
         .get_mut(ROOT * SECTOR..DATA * SECTOR)

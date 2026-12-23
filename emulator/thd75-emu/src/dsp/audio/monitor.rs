@@ -282,7 +282,8 @@ mod tests {
     }
 
     #[test]
-    fn export_strips_metadata_and_silences_only_muted_samples() -> Result<()> {
+    fn export_strips_metadata_and_silences_only_muted_samples()
+    -> Result<(), Box<dyn std::error::Error>> {
         let clip = tones(11_025, 11_025)?;
         let (pcm, rate) = wav::pcm(&clip)?;
         let mut output = MonitoredAudio::new(rate, pcm)?;
@@ -301,7 +302,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn analog_clock_tracks_tone_changes_and_partial_seconds() -> Result<()> {
+    fn analog_clock_tracks_tone_changes_and_partial_seconds()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut radio = stock()?;
         radio.tap(PanelKey::Digit(8))?;
         radio.tap(PanelKey::Digit(8))?;
@@ -350,7 +352,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn dv_audio_advances_the_active_call_then_saves_history() -> Result<()> {
+    fn dv_audio_advances_the_active_call_then_saves_history()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut radio = stock()?;
         radio.tap(PanelKey::Ab)?;
         radio.tap(PanelKey::Mode)?;

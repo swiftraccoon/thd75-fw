@@ -1,4 +1,4 @@
-// Reply mode, factory defaults. Watch the guest fix and valid flag.
+// Factory defaults. Watch the guest fix and valid flag.
 battery:120
 gps:40101222:-76222333
 lab

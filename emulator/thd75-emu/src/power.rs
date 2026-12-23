@@ -5,7 +5,7 @@
 
 use crate::devices::GPIO_IN;
 use crate::machine::{Cpu, num, word};
-use crate::{Radio, View, devices, display, irq, startup};
+use crate::{Radio, View, devices, display, input, irq, startup};
 use anyhow::{Result, ensure};
 
 // GPIO table 0xC0072230 entry 2 resolves to GP0[1]. Task 12 uses the
@@ -13,8 +13,6 @@ use anyhow::{Result, ensure};
 // tenth reset initializer (0xC006D034) requests power-on even when the
 // previous session wrote zero at logical settings offset 1.
 const BUTTON: u32 = 1 << 1;
-const IRQ: u32 = 42;
-const LATCH: u64 = GPIO_IN + 20;
 const SYS: u64 = 0xc23e_5760;
 const STATE: u64 = SYS + 4;
 const ENABLED: u64 = SYS + 13;
@@ -35,11 +33,29 @@ fn edge(cpu: &mut Cpu<'_>, down: bool) -> Result<()> {
         (if down { edges.rising } else { edges.falling }) & BUTTON != 0
     };
     ensure!(armed(cpu), "power key edge not armed");
+    let latch = num(cpu, input::SHARED_LATCH, 4)?;
+    input::preflight_irq(cpu, input::SHARED_IRQ)?;
+    let pins = num(cpu, GPIO_IN, 4)?;
     set_button(cpu, down)?;
-    word(cpu, LATCH, BUTTON)?;
-    irq::deliver(cpu, IRQ)?;
-    ensure!(!armed(cpu), "power key edge not acknowledged");
-    word(cpu, LATCH, 0)
+    if let Err(error) = word(cpu, input::SHARED_LATCH, latch | BUTTON) {
+        let restored = word(cpu, GPIO_IN, pins);
+        return input::combine(Err(error), restored, "restore power key GPIO");
+    }
+    let delivered = irq::deliver(cpu, input::SHARED_IRQ);
+    let delivered_ok = delivered.is_ok();
+    let outcome = delivered.and_then(|()| {
+        ensure!(!armed(cpu), "power key edge not acknowledged");
+        Ok(())
+    });
+    let restore_pin = !delivered_ok && armed(cpu);
+    let pin_restored = if restore_pin {
+        word(cpu, GPIO_IN, pins)
+    } else {
+        Ok(())
+    };
+    let latch_restored = word(cpu, input::SHARED_LATCH, latch);
+    let outcome = input::combine(outcome, pin_restored, "restore power key GPIO");
+    input::combine(outcome, latch_restored, "restore power key interrupt latch")
 }
 
 fn shutdown(cpu: &mut Cpu<'_>) -> Result<()> {
@@ -141,7 +157,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn guest_shutdown_uses_both_edges_and_flushes_settings() -> Result<()> {
+    fn guest_shutdown_uses_both_edges_and_flushes_settings()
+    -> Result<(), Box<dyn std::error::Error>> {
         let dir = PathBuf::from(env::var_os("THD75_SECTIONS").context("missing THD75_SECTIONS")?);
         let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
         for mode in [DspMode::Reply, DspMode::Timeout] {
@@ -162,10 +179,10 @@ mod tests {
                 .unwrap_or(0);
             shutdown(cpu)?;
             let state = cpu.get_data();
-            assert_eq!(state.devices.irq_counts.get(&IRQ), Some(&2));
+            assert_eq!(state.devices.irq_counts.get(&input::SHARED_IRQ), Some(&2));
             // The first DSP timer IRQ shares the tick that starts shutdown.
             let (elapsed, extra) = match mode {
-                DspMode::Reply => (109, 0),
+                DspMode::Reply | DspMode::Firmware => (109, 0),
                 DspMode::Timeout => (139, 31),
             };
             assert_eq!(state.devices.ticks - ticks, elapsed);

@@ -8,6 +8,12 @@ required to run it.
 
 [Guides](#try-a-guided-session) · [Front panel](PANEL.md) · [Display projects](PROJECTS.md) · [Virtual stations](LAB.md) · [Backup comparison](#compare-and-combine-virtual-backups) · [Replay checks](#record-and-verify-a-session) · [DSP](DSP.md) · [Regression reports](SURVEY.md)
 
+The ARM and DSP run together by default. To hear the receiver, open
+[**Tools → Audio**](DSP.md#listen-to-a-receive-test), add a carrier
+and select an FM tone or local WAV. On band B, try the
+[AM, sideband and CW presets](DSP.md#hear-the-band-b-filters).
+Speaker output is opt-in.
+
 ## Start the desktop app
 
 Supply the original Kenwood `TH-D75_V103_e.exe` or a folder created by
@@ -19,7 +25,8 @@ Install Rust with rustup, a C toolchain, libclang, CMake and pkg-config.
 The [toolchain file](rust-toolchain.toml) selects Rust 1.99.1 for builds
 and checks. Ninja is optional. The desktop app uses OpenGL through eframe.
 On Linux, install the development packages for X11, Wayland, libxkbcommon
-and OpenGL. Run Cargo from this directory so it reads the
+and OpenGL, plus ALSA (`libasound2-dev` on Debian and Ubuntu). Run Cargo
+from this directory so it reads the
 [Unicorn build configuration](.cargo/config.toml).
 
 Start in the repository root.
@@ -60,8 +67,10 @@ returns to the start. **Take over** leaves the same temporary radio and
 its virtual card available for manual operation. Press **F7** to resume
 automatic ticks. Reopen Setup and choose **Free play** to start a new radio.
 
-Built-in guides in Setup use input 0, stock firmware and simulated DSP
-replies. **Open replay…** also accepts a local recording or a single-radio
+Built-in guides in Setup use input 0 and stock firmware. Guides with
+decoded reports automatically select **DSP reply**. For your own files,
+select the matching DSP mode in Setup or pass `--reply` for those reports.
+**Open replay…** also accepts a local recording or a single-radio
 action file. You can drop a `.txt` file on Setup. Use the same V1.03 build
 and startup settings as the recording. A `//>` comment gives the next
 action a caption. Playback excludes saved profiles, file transfers to the
@@ -69,11 +78,11 @@ host, live edit reloads and paired-only actions.
 
 ```sh
 gui=./target/release/thd75-emu-gui
-sections=../ref/extracted
+sections="$THD75_SECTIONS"
 "$gui" "$sections" --demo first-steps
 "$gui" "$sections" --demo aprs-stations
 "$gui" "$sections" --demo dstar
-"$gui" "$sections" --replay scenarios/route.txt --check
+"$gui" "$sections" --reply --replay scenarios/route.txt --check
 ```
 
 The last command runs the GUI worker without opening a window. All
@@ -138,8 +147,7 @@ Digits, `*`, `#` and Esc stay fixed. The table shows the defaults.
 
 ### Scan for a simulated signal
 
-1. Start a fresh **Temporary** radio with the default startup input and
-   DSP reply mode. At Home on band A, press **F7** to pause automatic ticks.
+1. Start a fresh **Temporary** radio with the default startup input. At Home on band A, press **F7** to pause automatic ticks.
 2. Open **Tools → Signals**. Leave **144.075** MHz and level **128** in
    place. Click **Set signal**, **Start scan**, then **Done**.
 3. Press **Space** once. The guest advances 120 ticks. Reopen **Tools**.
@@ -166,8 +174,8 @@ check. They can change before the LCD updates.
 
 ### Manage channels and scans
 
-Open **Tools → Memories → Read channels** at unlocked Home with DSP replies
-enabled and both scans stopped. The list reads programmed memories 000–999
+Open **Tools → Memories → Read channels** at unlocked Home with both
+scans stopped and either DSP firmware or DSP reply enabled. The list reads programmed memories 000–999
 from the guest. Search by name, number, MHz, group (e.g. `G02`) or `Skip`.
 
 - Enter MHz in whole kHz, for example `145.500`, and choose **Tune VFO**.
@@ -192,7 +200,8 @@ from the guest. Search by name, number, MHz, group (e.g. `G02`) or `Skip`.
 ### Try scheduled signals and peripherals
 
 The [Lab guide](LAB.md) walks through matching and mismatched tones,
-GPS routes and simulated APRS reception. For a quick test, tap **F → 5**
+GPS routes and simulated APRS reception. For the decoded report examples,
+choose **DSP reply** in Setup. For a quick test, tap **F → 5**
 on the virtual keypad at Home, then open **Tools → Lab → Receive position**.
 Close Tools to see the firmware's station popup. Tap **5** twice to open
 the Station List. **More reports** adds moving stations, objects, weather,
@@ -201,7 +210,7 @@ The ARM receives decoded reports. The guest handles filters, history
 and display. The CLI can also [monitor a local recording](DSP.md#monitor-a-recording)
 and export the audio that passes the modeled receiver gates.
 
-**Tools → Lab** works with DSP replies. On a fresh radio, queue a signal
+**Tools → Lab** supports scheduled carriers in either receive mode. On a fresh radio, queue a signal
 on A with a 20-tick delay and press **Advance** for 30 ticks. The guest
 should now report level 128 on meter A. Queue another event at level 0
 to remove the carrier. Equal delays can change both bands together.
@@ -232,11 +241,12 @@ snapshot, receiver state and clock. The [first example](scenarios/receivers.txt)
 tunes two guests to different frequencies, checks the signal levels,
 delivers the same APRS report and opens the list on just one radio.
 The [second](scenarios/dstar-receivers.txt) delivers a shared DIRECT call.
+Both scripts include modeled reports and require `--reply`.
 
 ```sh
 emu=./target/release/thd75-emu-cli
-"$emu" ../ref/extracted --receivers scenarios/receivers.txt
-"$emu" ../ref/extracted --receivers scenarios/dstar-receivers.txt
+"$emu" "$THD75_SECTIONS" --reply --receivers scenarios/receivers.txt
+"$emu" "$THD75_SECTIONS" --reply --receivers scenarios/dstar-receivers.txt
 ```
 
 Declare each guest with `receiver NAME INPUT` before any actions. Use a
@@ -289,7 +299,7 @@ at different times. For example, to open the radio named `demo`, run
 
 ```sh
 profile="$HOME/.thd75-fw/demo"
-./target/release/thd75-emu-gui ../ref/extracted --profile "$profile"
+./target/release/thd75-emu-gui "$THD75_SECTIONS" --profile "$profile"
 ```
 
 Both frontends save committed settings and SD contents together after
@@ -337,7 +347,7 @@ settings boot with the destination's original virtual card before saving.
 If the restore fails, **Retry** opens the destination without importing.
 Select the file again in Setup to retry the restore.
 
-Use DSP reply mode and an unlocked keypad. **Shift+X** toggles the lock.
+Use DSP firmware or DSP reply and an unlocked keypad. **Shift+X** toggles the lock.
 The [V1.03 Config Data format](../docs/FORMAT.md#config-data-backups)
 has been tested between virtual radios. Interoperability with files
 from a physical TH-D75 remains unverified.
@@ -345,7 +355,7 @@ from a physical TH-D75 remains unverified.
 To check a trusted virtual backup without replacing any saved radio, run
 
 ```sh
-./target/release/thd75-emu-cli ../ref/extracted --check-config /path/to/demo.d75
+./target/release/thd75-emu-cli "$THD75_SECTIONS" --check-config /path/to/demo.d75
 ```
 
 The CLI runs a restore, restart and fresh export on a disposable guest.
@@ -365,7 +375,7 @@ commands below.
 
 ```sh
 emu=./target/release/thd75-emu-cli
-sections=../ref/extracted
+sections="$THD75_SECTIONS"
 "$emu" "$sections" --inspect-config demo.d75
 "$emu" "$sections" --boot-input 0 --check-config demo.d75
 "$emu" "$sections" --check-config-all demo.d75
@@ -416,7 +426,7 @@ verify the result before creating the output file.
 
 ```sh
 emu=./target/release/thd75-emu-cli
-sections=../ref/extracted
+sections="$THD75_SECTIONS"
 "$emu" "$sections" --inspect-config other.d75
 "$emu" "$sections" --diff-config base.d75 other.d75
 "$emu" "$sections" --merge-config base.d75 other.d75 \
@@ -458,7 +468,7 @@ on the card. These commands run from `emulator/`.
 
 ```sh
 emu=./target/release/thd75-emu-cli
-sections=../ref/extracted
+sections="$THD75_SECTIONS"
 out=$(mktemp -d)
 printf 'test file\n' > "$out/example.txt"
 "$emu" "$sections" --profile "$out/demo" --sd-put "$out/example.txt" "/Example File.txt"
@@ -481,7 +491,7 @@ UTF-16LE, a byte order mark, a header and CRLF line endings.
 
 ```sh
 emu=./target/release/thd75-emu-cli
-sections=../ref/extracted
+sections="$THD75_SECTIONS"
 profile=$(mktemp -d) || exit 1
 "$emu" "$sections" --boot-input 8 --profile "$profile" \
   --sd-put /path/to/list.tsv /KENWOOD/TH-D75/SETTINGS/RPT_LIST/TEST.tsv
@@ -535,7 +545,7 @@ both radios together. The first change indicator retains the first step
 that differed during the session, including after a rewind.
 
 ```sh
-./target/release/thd75-emu-gui ../ref/extracted --catalog orange-on-black --compare
+./target/release/thd75-emu-gui "$THD75_SECTIONS" --catalog orange-on-black --compare
 ```
 
 For a single radio, pass `--catalog orange-on-black` or
@@ -548,7 +558,7 @@ the choices in menus 940 and 941 unchanged.
 To exercise the PF decoder, select **pf-screen-capture**, compare with
 stock and open **Tools → Execution → Prepare PF1 and restart**. This uses
 menus 800 and 810 to simulate the same external assignment on both guests.
-It needs unlocked Home, factory PF1 and DSP replies. It restarts both
+It needs unlocked Home, factory PF1 and DSP service. It restarts both
 radios from committed settings, losing unsaved tuning and snapshots.
 Close Tools and press **9 PF1** at Home. Expect **SD changed**. The
 patched guest wrote a BMP to its virtual card and stock did not.
@@ -567,7 +577,7 @@ supply just the edited `FIRMWARE_0x00200000.bin`, or use a full extraction
 of an edited updater. Both frontends accept the same option.
 
 ```sh
-./target/release/thd75-emu-gui ../ref/extracted --patched /path/to/edited
+./target/release/thd75-emu-gui "$THD75_SECTIONS" --patched /path/to/edited
 ```
 
 In Setup, expand **Edited firmware, boot and timing** and select
@@ -627,8 +637,8 @@ guest running. Host exports remain after closing the app.
    recorded waits supply idle time. Use the same project for edited builds.
 
 ```sh
-./target/release/thd75-emu-gui ../ref/extracted --replay /path/to/thd75-0001.txt
-./target/release/thd75-emu-cli ../ref/extracted --clock --replay /path/to/thd75-0001.txt
+./target/release/thd75-emu-gui "$THD75_SECTIONS" --replay /path/to/thd75-0001.txt
+./target/release/thd75-emu-cli "$THD75_SECTIONS" --clock --replay /path/to/thd75-0001.txt
 ```
 
 Recordings can contain typed text, channel names and coordinates. They
@@ -662,7 +672,7 @@ The emulator itself has no Python runtime dependency.
 
 ```sh
 emu=./target/release/thd75-emu-cli
-sections=../ref/extracted  # Or use the path to TH-D75_V103_e.exe.
+sections="$THD75_SECTIONS"  # Or use the path to TH-D75_V103_e.exe.
 out=$(mktemp -d)
 
 # Browse to 101 and export a host-rendered RGB image.
@@ -672,7 +682,7 @@ out=$(mktemp -d)
 "$emu" "$sections" --bmp "$out/sd-card.bmp" menu up up up enter
 
 # Save FM Radio Mode, restart and open the conditional FM Radio List.
-"$emu" "$sections" --reply fm-on reload menu left left left enter down enter
+"$emu" "$sections" fm-on reload menu left left left enter down enter
 
 # List hidden and visible titles and their category and group.
 "$emu" "$sections" --menus
@@ -686,8 +696,8 @@ out=$(mktemp -d)
 "$emu" "$sections" --replay scenarios/stations.txt
 "$emu" "$sections" --replay scenarios/peripherals.txt
 "$emu" "$sections" --clock --replay scenarios/checks.txt
-"$emu" "$sections" --clock --replay scenarios/route.txt
-"$emu" "$sections" --clock --replay scenarios/aprs.txt
+"$emu" "$sections" --reply --clock --replay scenarios/route.txt
+"$emu" "$sections" --reply --clock --replay scenarios/aprs.txt
 ```
 
 Use [band-scan.txt](scenarios/band-scan.txt) as a starting point.
@@ -728,7 +738,7 @@ radio. Signals, pending edits and execution snapshots stay in memory.
 
 `--import-config` replaces settings before the first action. Finish at
 Home for `--export-config`, which runs after the last action and requires a
-new output path. Both require a single scripted guest in reply mode.
+new output path. Both require a single scripted guest with DSP service.
 For screenshots alongside a backup use `--png` to leave Mic PF1 unchanged.
 `--bmp` assigns Mic PF1 after any restore and before any export.
 
@@ -753,9 +763,9 @@ For screenshots alongside a backup use `--png` to leave Mic PF1 unchanged.
 | `signal:144075:128`, `signal-hz:144012500:128` | Set a carrier by kHz or exact Hz with level 1–255. Level 0 removes it |
 | `clear-signals`, `scan`, `stop-scan` | Remove all carriers, start VFO or memory scan, or stop the active band's scan |
 | `after:20:144000000:128`, `cancel-schedule` | Queue a carrier by delay in ticks, exact Hz and level, or cancel future changes |
-| `station:20:144000000:128:c8:Ridge` | Schedule a carrier with a name and tone index. Use `off`, `c8` for CTCSS index 8 or `d0` for DCS index 0 |
+| `station:20:144000000:128:c8:Ridge` | Schedule a carrier with a name and tone index in `--reply` mode. Use `off`, `c8` for CTCSS index 8 or `d0` for DCS index 0 |
 | `waypoint:50:40101000:-76200000`, `waypoint:85:lost`, `cancel-route` | Schedule a fix, loss of fix or clear pending waypoints |
-| `aprs:N0CALL:40100000:-76200000` | Receive a virtual fixed position after `tap:f tap:5` on a fresh guest |
+| `aprs:N0CALL:40100000:-76200000` | Use `--reply` to receive a virtual fixed position after `tap:f tap:5` on a fresh guest |
 | `gps:40101222:-76222333`, `gps-lost` | Send a stationary fix or loss of fix to the guest |
 | `battery:120`, `tone`, `lab` | Set a raw VBAT sample, tap key 8, or inspect peripherals and pending signal changes on stderr |
 | `inspect` | Write CPU, receiver, squelch and scan state to stderr |
@@ -765,17 +775,28 @@ For screenshots alongside a backup use `--png` to leave Mic PF1 unchanged.
 | `clear:012` | Delete the virtual channel, including confirmation |
 | `fm-on`, `fm-off`, `remount` | From Home, change menu 700 or cycle the card via menu 820 |
 | `frame`, `reload`, `power-cycle` | Read the display, cold restart or perform a saving shutdown and restart from Home |
-| `dsp-status`, `dsp-status:1` | Send a simulated status byte (0–255, default 0) using the DSP's group 0 command `0x90` header |
+| `--reply` | Enable simulated status, tone, APRS and D-STAR reports and recording monitors |
+| `--timeout` | Let the startup timer expire for menu experiments without receiver service |
+| `--firmware-dsp` | [Run the DSP with the ARM](DSP.md#run-the-dsp-in-a-radio-session) in the current session (default) |
+| `--dsp-audio A input.wav heard.wav` | [Send mono 48 kHz PCM16](DSP.md#listen-to-a-receive-test) through running band A or B and save a normalized WAV |
+| `--dsp-wav hit=1001 raw.wav`, `--dsp-wav-normalized hit=1001 heard.wav` | Save native or scaled serial audio from a temporary receiver |
+| `dsp-info`, `dsp-handshake`, `dsp-stream`, `dsp-receive` | Inspect [DSP startup, mailbox traffic and audio processing](DSP.md) on a separate guest without advancing the running radio |
+| `dsp-continuous`, `dsp-run:off=60,off-hit=30,on=58,hit=32` | [Step the same ARM and DSP](DSP.md#step-the-dsp-receiver) through carrier changes with audio in flight |
+| `dsp-status`, `dsp-status:1` | Use `--reply` to send a simulated status byte (0–255, default 0) using the DSP's group 0 command `0x90` header |
 | `samples:128:0` | Supply raw A/B noise inputs (0–255) with signals and scans off |
 | `uart0:490d`, `uart1:ff` | Feed 1–256 bytes as pairs of hex digits to a guest receive ring |
+| `ptt:down`, `ptt:up` | With `--firmware-dsp` at Home, press or release the simulated PTT key. The firmware sends its transmit configuration to the DSP. Advance ticks after press and release. Repeated transitions, other views or DSP modes and an unexpected latch fail. In Rust, `Radio::set_ptt` takes `PttState::Down` or `PttState::Up`. Microphone modulation remains unverified |
 
 Actions run in order. The first rejected action ends the session. Earlier
-profile writes remain. Home lines include the selected band, frequency
-in Hz and recalled memory when applicable. CLI scripts have no idle
-thread. The calendar stays fixed unless you supply `--clock`. For example,
-`--clock wait:200 --stats` advances across a minute boundary. Statistics
-on stderr include the calendar, ticks, DSP activity, raw samples and UART
-counts. Counters reset on restart.
+profile writes remain. WAV exports create their new file before running
+the guest and remove it if the export fails. Earlier exports remain if a
+later action fails. A process kill can leave a partial file. Home lines
+include the selected band, frequency in Hz and recalled memory when
+applicable. CLI scripts have no idle thread. The calendar stays fixed
+unless you supply `--clock`. For example, `--clock wait:200 --stats`
+advances across a minute boundary. Statistics on stderr include the
+calendar, ticks, DSP activity, raw samples and UART counts. Counters reset
+on restart.
 
 ### Compare stock and edited firmware
 
@@ -853,34 +874,45 @@ See the [subprocess test](thd75-emu-cli/tests/pipe.rs) for a working client.
   128 KiB V1.01.00 Boot Program. This also uses FINAL_ZZZ and CHECKBYTES
   from the extraction. Stage 0 copies 3 MiB. The last 512 KiB are modeled
   as erased flash. See [the image checks](thd75-emu/src/images.rs).
-- The GUI and CLI default to `--reply` for VFO and memory operation.
-  `--timeout` leaves the startup timeout path available for menu work.
-  [The Rust API](thd75-emu/src/lib.rs) retains timeout mode for
-  `Radio::start`. Choose `DspMode::Reply` explicitly for tuning.
-  Reply mode services ARM mailbox traffic, receiver inputs, UART receive
+- The GUI, CLI and [`Radio::start`](thd75-emu/src/lib.rs) run the loaded
+  DSP by default. Unsupported execution stops the session. Choose
+  `--reply` for simulated DSP responses or `--timeout` to let the startup
+  timer expire. Fixed surveys and batch backup tools use modeled replies.
+  Both receive modes service ARM mailbox traffic, receiver inputs, UART receive
   interrupts and outbound UART DMA. For UART0 and UART1,
   `Radio::uart_output` retains the latest 4,096 bytes per port and
   `Radio::uart_digest` covers every transmitted byte since boot. UART2
   has a separate [virtual peer](PANEL.md#comparing-home-displays).
   A successful input means the driver consumed the bytes.
   Protocol handling depends on what the firmware expects on that port.
-  In **Tools → Execution → DSP startup report** or with `dsp-info`, a
-  separate [DSP interpreter](DSP.md#what-dsp-info-proves) checks every
-  initializer store, interrupt routes, cache registers and seven task
-  frames. It follows the first mailbox delivery, the resource checks
-  and the dispatch to a DDR callback. A separate INT8 experiment shows
-  how six supplied DMA completions lead to the service call while
-  scheduling is locked. An independent run with scheduling unlocked
-  compares the published message with the modeled ARM reply.
-  Runtime messages use the loaded DSP's [header routines](DSP.md#runtime-message-headers)
-  with simulated payloads and delivery. No live RF, audio device or
-  serial port is connected.
+  In **Tools → Execution**, choose **DSP startup report** (`dsp-info`)
+  to inspect task switches, table digests, startup audio processing
+  and DMA buffer selection.
+  Choose [**DSP handshake**](DSP.md#run-the-startup-handshake)
+  (`dsp-handshake`) to follow three DSP messages and twelve ARM commands
+  through Home with fresh, disposable settings. The report shows how the
+  ARM handles an absent AMBE resource and how the DSP processes twelve
+  tagged audio frames after Home.
+  Choose [**DSP stream**](DSP.md#follow-the-next-twelve-frames)
+  (`dsp-stream`) to compare the ARM's audio source with a separate DSP
+  loopback test while the first packet waits for the ARM.
+  Choose [**DSP receive**](DSP.md#trace-the-receive-channels)
+  (`dsp-receive`) to compare both channels with and without Monitor,
+  then check the DSP's serial audio output as a synthetic band A
+  carrier appears, drops and returns.
+  Choose [**Start DSP receiver**](DSP.md#step-the-dsp-receiver) to
+  inject impulses and step by one or ten blocks. **DSP continuous**
+  runs a fixed loss and recovery experiment for comparison.
+  In reply mode, runtime messages use the loaded DSP's [header routines](DSP.md#runtime-message-headers)
+  with simulated payloads and delivery. No live RF or serial port is connected.
 - The [receiver model](thd75-emu/src/reception.rs) supplies ADC samples.
   The firmware decides whether to open squelch and how to scan. The
-  [station model](LAB.md) supplies synthetic tone detections independently
-  of carrier squelch. The optional host detector accepts demodulated
+  [live receiver](DSP.md#listen-to-a-receive-test) processes local audio.
+  In reply mode the [station model](LAB.md) supplies synthetic tone detections. The optional host detector accepts demodulated
   tone recordings. The CLI accepts [externally decoded voice](DSP.md#monitor-decoded-d-star-voice).
-  Propagation, RF demodulation and the native vocoder remain unmodeled.
+  The [`receive_calibration` example](CALIBRATION.md) compares simulated and
+  reference RX WAVs offline using synthetic validation.
+  RF propagation, the analog front end and native digital voice remain unverified.
 - The [stock checks](thd75-emu/src/stock_tests.rs) cover 213 visible
   titles with factory input 0. Checked Enter is available on 194,
   including editors, lists and information screens. The remaining
@@ -909,13 +941,28 @@ crate's directory. Set `THD75_BOOT` to a local Boot Program path for the
 stage-0 route. Set `THD75_REPLY=1` to run the menu walk with simulated
 replies. Set `THD75_UPDATER` to the absolute path of the original updater
 to compare its decoded sections with the directory in `THD75_SECTIONS`.
-Unset each variable to return to its default. Several tests run both
-DSP modes in either configuration.
+The reset-path check runs with a synthetic payload and, when set, the
+donor. Set `THD75_AMBE_DONOR` to an exact 160 KiB user-supplied
+experimental TH-D74 payload to add it to that check and run the separate
+isolated probe that advances to MIN2. The physical resource is
+unavailable. Neither check completes a full reset or decodes DV.
+Unset each variable to return to its default. Several tests cover multiple
+DSP modes in either configuration. The 213-title walk also runs separately
+with the default firmware DSP.
 
 ```sh
-export THD75_SECTIONS="$PWD/../ref/extracted"
-cargo test --locked --release --workspace -- --ignored --test-threads=2
-cargo run --locked --release -p thd75-emu-gui -- "$THD75_SECTIONS" --reply --check
+export THD75_SECTIONS="${THD75_SECTIONS:?set THD75_SECTIONS}"
+cargo test --offline --locked --release --workspace -- --ignored --test-threads=2
+cargo run --offline --locked --release -p thd75-emu-gui -- "$THD75_SECTIONS" --check
+```
+
+The checks above leave the host speaker closed. To test the default
+output device separately with 120 ms of digital silence, run the
+following command. For audible tests see [Tools → Audio](DSP.md#listen-to-a-receive-test).
+
+```sh
+THD75_SPEAKER_TEST=1 cargo test --offline --locked --release -p thd75-emu-gui \
+  default_device_drains_silence -- --ignored
 ```
 
 To verify a recording end to end, add `--record` to the GUI check
@@ -925,7 +972,7 @@ with an empty temporary capture directory. This creates a BMP and
 hashes should match. Use the same boot option for both commands.
 
 The GUI check exercises navigation, editing, LCD, restart, FM mode and
-card remount without opening a window. In reply mode it also exercises
+card remount without opening a window. With DSP service it also exercises
 tuning and memory keys. Use a temporary session without `--profile`.
 The `THD75_BOOT` and `THD75_REPLY` environment variables apply only to the
 tests. To run the GUI check through the Boot Program, set `THD75_BOOT` to
@@ -934,6 +981,6 @@ exports one BMP in a fresh temporary directory.
 
 ```sh
 capture_dir="$(mktemp -d)"
-cargo run --locked --release -p thd75-emu-gui -- "$THD75_SECTIONS" \
-  --boot "$THD75_BOOT" --reply --check --capture-dir "$capture_dir"
+cargo run --offline --locked --release -p thd75-emu-gui -- "$THD75_SECTIONS" \
+  --boot "$THD75_BOOT" --check --capture-dir "$capture_dir"
 ```

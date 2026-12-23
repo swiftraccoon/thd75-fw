@@ -19,6 +19,7 @@ pub(super) enum Kind {
     Firmware,
     Project,
     Artwork,
+    Audio,
     Folder,
     Config,
     Boot,
@@ -27,6 +28,7 @@ pub(super) enum Kind {
 impl Kind {
     const fn description(self) -> (&'static str, &'static str) {
         match self {
+            Self::Audio => ("Choose station audio", "Open a mono 48 kHz PCM16 WAV."),
             Self::Artwork => (
                 "Choose artwork",
                 "Open a local PNG matching the selected slot.",
@@ -60,6 +62,7 @@ impl Kind {
             Self::Replay => "txt",
             Self::Firmware => "exe",
             Self::Project => "toml",
+            Self::Audio => "wav",
             Self::Artwork => "png",
             Self::Folder => return false,
             Self::Config => "d75",
@@ -330,6 +333,7 @@ mod tests {
             "Radio.EXE",
             "test.bin",
             "Backup.D75",
+            "Station.WAV",
             "ignored.txt",
             ".hidden.exe",
         ] {
@@ -340,12 +344,14 @@ mod tests {
     }
 
     #[test]
-    fn list_by_kind_and_navigate_relative_to_current_folder() -> io::Result<()> {
+    fn list_by_kind_and_navigate_relative_to_current_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
         let dir = fixture("listing")?;
         for (kind, file) in [
             (Kind::Firmware, Some("Radio.EXE")),
             (Kind::Boot, Some("test.bin")),
             (Kind::Config, Some("Backup.D75")),
+            (Kind::Audio, Some("Station.WAV")),
             (Kind::Folder, None),
         ] {
             let initial = dir.0.join(file.unwrap_or("a missing folder"));
@@ -380,7 +386,8 @@ mod tests {
     }
 
     #[test]
-    fn pointer_can_select_a_file_or_directory_and_cancel() -> io::Result<()> {
+    fn pointer_can_select_a_file_or_directory_and_cancel() -> Result<(), Box<dyn std::error::Error>>
+    {
         let dir = fixture("pointer")?;
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(730.0, 455.0));
         for (label, expected) in [

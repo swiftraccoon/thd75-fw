@@ -122,7 +122,7 @@ impl Station {
         self.validate()?;
         let deadlines = radios
             .iter()
-            .map(|r| r.deadline(delay_ticks))
+            .map(|r| r.deadline(delay_ticks, self.tone))
             .collect::<Result<Vec<_>>>()?;
         for (radio, at) in radios.iter_mut().zip(deadlines) {
             radio.queue_station(at, self.clone());
@@ -172,7 +172,10 @@ const fn gate(byte: Option<u8>) -> Option<bool> {
 // The single-byte reports are modeled from the observed gate transitions
 // in stock V1.03. The actual DSP's detection latency is unknown.
 pub(crate) fn detect_tones(cpu: &mut Cpu<'_>) -> Result<()> {
-    if cpu.get_data().devices.signals.is_empty() || !crate::serial::active(cpu) {
+    if cpu.get_data().devices.signals.is_empty()
+        || !crate::serial::active(cpu)
+        || cpu.get_data().dsp.is_some()
+    {
         return Ok(());
     }
     let requests = peer::tone_requests(cpu)?;
@@ -221,7 +224,8 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires reply mode and a valid station. Guest execution may fail
+    /// Requires DSP service and a valid station. Firmware mode accepts only
+    /// stations with tone off. Guest execution may fail
     /// after the change is applied.
     pub fn set_station(&mut self, station: Station) -> Result<()> {
         self.stage_station(station)?;
@@ -230,14 +234,23 @@ impl Radio {
 
     // Recorded audio accounts for the settling interval inside the clip.
     pub(crate) fn stage_station(&mut self, station: Station) -> Result<()> {
-        ensure!(self.dsp == DspMode::Reply, "signal requires DSP reply mode");
+        self.require_carrier(station.tone)?;
         station.validate()?;
         apply(&mut self.cpu.get_data_mut().devices, station);
         Ok(())
     }
 
-    fn deadline(&self, delay_ticks: u32) -> Result<u32> {
-        ensure!(self.dsp == DspMode::Reply, "signal requires DSP reply mode");
+    fn require_carrier(&self, tone: Tone) -> Result<()> {
+        ensure!(self.dsp != DspMode::Timeout, "signal requires DSP service");
+        ensure!(
+            tone == Tone::Off || self.dsp == DspMode::Reply,
+            "synthetic tone reports require DSP reply mode"
+        );
+        Ok(())
+    }
+
+    fn deadline(&self, delay_ticks: u32, tone: Tone) -> Result<u32> {
+        self.require_carrier(tone)?;
         ensure!(delay_ticks > 0, "delay must be positive");
         self.cpu
             .get_data()
@@ -261,11 +274,11 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires reply mode, a valid station and a positive delay that
-    /// fits the guest timer.
+    /// Requires DSP service, a valid station and a positive delay that
+    /// fits the guest timer. Firmware mode accepts only stations with tone off.
     pub fn schedule_station(&mut self, delay_ticks: u32, station: Station) -> Result<()> {
         station.validate()?;
-        let at = self.deadline(delay_ticks)?;
+        let at = self.deadline(delay_ticks, station.tone)?;
         self.queue_station(at, station);
         Ok(())
     }

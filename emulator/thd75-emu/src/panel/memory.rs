@@ -56,7 +56,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires Home in [`crate::DspMode::Reply`]. Rejects an invalid channel,
+    /// Requires Home with DSP service. Rejects an invalid channel,
     /// interrupted entry, or an unconfirmed write. A failed action may
     /// already have changed guest settings.
     pub fn store_memory(&mut self, channel: u16) -> Result<()> {
@@ -92,7 +92,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires Home, unlocked keys and reply mode. If the list or slot
+    /// Requires Home, unlocked keys and DSP service. If the list or slot
     /// is unavailable the guest may remain in a menu. A failure after
     /// confirmation may leave the new priority frequency stored.
     pub fn store_priority(&mut self) -> Result<()> {
@@ -136,7 +136,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires Home in [`crate::DspMode::Reply`]. Rejects an empty or invalid
+    /// Requires Home with DSP service. Rejects an empty or invalid
     /// channel, interrupted entry, or a mismatch after recall.
     pub fn recall_memory(&mut self, channel: u16) -> Result<()> {
         ensure!(
@@ -153,7 +153,7 @@ impl Radio {
     /// # Errors
     ///
     /// Rejects invalid or empty channels, locked keys, scans and screens
-    /// other than Home. Requires DSP replies. Unexpected selection changes
+    /// other than Home. Requires DSP service. Unexpected selection changes
     /// or failure to leave the memory list also return an error.
     pub fn try_recall_memory(&mut self, channel: u16) -> Result<bool> {
         ensure!(channel < 1000, "memory must be in 000–999");
@@ -281,7 +281,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires Home in [`crate::DspMode::Reply`]. Rejects invalid or empty slots
+    /// Requires Home with DSP service. Rejects invalid or empty slots
     /// and checks the selected channel before confirming. An error after
     /// confirmation may occur after settings have been saved.
     pub fn clear_memory(&mut self, channel: u16) -> Result<()> {
@@ -359,7 +359,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires Home in [`crate::DspMode::Reply`]. Rejects invalid channels and
+    /// Requires Home with DSP service. Rejects invalid channels and
     /// unsupported names before sending any keys. The guest's text buffer
     /// must match before confirmation. A failed action after confirmation
     /// may already have changed the name.

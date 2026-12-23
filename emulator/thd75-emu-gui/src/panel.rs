@@ -230,6 +230,7 @@ fn title(app: &App, ui: &Ui, surface: Rect, bounds: Rect, top: f32, tools: Rect)
     };
     let dsp = match app.source.dsp {
         DspMode::Reply => "DSP reply",
+        DspMode::Firmware => "DSP firmware",
         DspMode::Timeout => "DSP timeout",
     };
     let version = if app.source.compare {
@@ -248,6 +249,8 @@ fn title(app: &App, ui: &Ui, surface: Rect, bounds: Rect, top: f32, tools: Rect)
         format!("{version}   /   {source}   /   {dsp}")
     } else if room >= 190.0 {
         format!("{version}   /   {dsp}")
+    } else if app.source.dsp == DspMode::Firmware {
+        dsp.to_owned()
     } else {
         version.to_owned()
     };
@@ -330,7 +333,7 @@ fn session_controls(app: &mut App, ui: &mut Ui, area: Rect) -> Option<Command> {
         && !app.keys.locked
         && !app.keys.scanning()
         && app.source.capture.is_some()
-        && app.source.dsp == DspMode::Reply;
+        && app.source.dsp != DspMode::Timeout;
     let mut selected = None;
     let mut x = area.left();
     let pause = format!(
@@ -355,7 +358,7 @@ fn session_controls(app: &mut App, ui: &mut Ui, area: Rect) -> Option<Command> {
             90.0,
             Command::Backup,
             backup,
-            "From Home, export .D75 via menu 800. Select an output folder and DSP reply in Setup.",
+            "From Home, export .D75 via menu 800. Select an output folder and enable DSP service in Setup.",
         ),
     ] {
         let rect = Rect::from_min_size(pos2(x, area.top()), vec2(w, 31.0));
@@ -415,11 +418,14 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui) -> Option<Command> {
     );
     let stats = &app.activity;
     let [uart0, uart1] = stats.uart_transfers;
+    let blocks = app
+        .dsp_blocks
+        .map_or_else(String::new, |n| format!("{n} blocks   "));
     caption(
         ui,
         body.left_bottom() - vec2(0.0, 12.0),
         &format!(
-            "{} ticks     DSP TX {}  RX {}     UART  {uart0} / {uart1}",
+            "{} ticks   DSP {blocks}TX {}  RX {}   UART {uart0}/{uart1}",
             stats.ticks, stats.dsp_sent, stats.dsp_replies,
         ),
     );
@@ -586,6 +592,17 @@ fn status(app: &App, ui: &Ui, right: f32, y: f32) {
 mod tests {
     use super::*;
 
+    fn check(
+        condition: bool,
+        message: impl Into<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into().into())
+        }
+    }
+
     fn click(state: View, can_enter: bool, busy: bool, pos: Pos2) -> Option<Command> {
         press(state, can_enter, busy, pos, 0.05)
     }
@@ -632,25 +649,32 @@ mod tests {
     }
 
     #[test]
-    fn pointer_hold_uses_elapsed_time_once_and_caps_guest_ticks() {
+    fn pointer_hold_uses_elapsed_time_once_and_caps_guest_ticks()
+    -> Result<(), Box<dyn std::error::Error>> {
         let key = pos2(45.0, 241.0);
-        assert_eq!(
-            press(View::Home, false, false, key, 0.05),
-            Some(Command::Tap(PanelKey::Digit(1)))
-        );
-        assert_eq!(
-            press(View::Home, false, false, key, 1.25),
-            Some(Command::TimedHold(PanelKey::Digit(1), 125))
-        );
-        assert_eq!(
-            press(View::Home, false, false, key, 9.0),
-            Some(Command::TimedHold(PanelKey::Digit(1), 500))
-        );
-        assert_eq!(press(View::Home, false, true, key, 1.25), None);
+        check(
+            press(View::Home, false, false, key, 0.05) == Some(Command::Tap(PanelKey::Digit(1))),
+            "short press must tap",
+        )?;
+        check(
+            press(View::Home, false, false, key, 1.25)
+                == Some(Command::TimedHold(PanelKey::Digit(1), 125)),
+            "long press must hold",
+        )?;
+        check(
+            press(View::Home, false, false, key, 9.0)
+                == Some(Command::TimedHold(PanelKey::Digit(1), 500)),
+            "hold must cap",
+        )?;
+        check(
+            press(View::Home, false, true, key, 1.25).is_none(),
+            "busy keypad must ignore press",
+        )?;
+        Ok(())
     }
 
     #[test]
-    fn right_click_sends_one_pair_on_selection() -> anyhow::Result<()> {
+    fn right_click_sends_one_pair_on_selection() -> Result<(), Box<dyn std::error::Error>> {
         use anyhow::Context as _;
         let screen = Screen {
             state: View::Home,
@@ -693,32 +717,30 @@ mod tests {
             draw(key, egui::PointerButton::Secondary, down).drop_without_applying_deltas();
         }
         let output = draw(key, egui::PointerButton::Secondary, None);
-        let button = output
-            .shapes
-            .iter()
-            .find_map(|shape| {
-                if let egui::Shape::Text(text) = &shape.shape
-                    && text.galley.text() == "UP"
-                {
-                    Some(text.visual_bounding_rect().center())
-                } else {
-                    None
-                }
-            })
-            .context("missing second key")?;
+        let center = output.shapes.iter().find_map(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == "UP"
+            {
+                Some(text.visual_bounding_rect().center())
+            } else {
+                None
+            }
+        });
         output.drop_without_applying_deltas();
+        let button = center.context("missing second key")?;
         for down in [None, Some(true), Some(false)] {
             draw(button, egui::PointerButton::Primary, down).drop_without_applying_deltas();
         }
-        assert_eq!(
-            action,
-            Some(Command::Chord(PanelKey::Digit(1), PanelKey::Up, 0))
-        );
+        check(
+            action == Some(Command::Chord(PanelKey::Digit(1), PanelKey::Up, 0)),
+            "wrong chord",
+        )?;
         Ok(())
     }
 
     #[test]
-    fn rapid_input_keeps_order_and_uses_the_latest_screen() {
+    fn rapid_input_keeps_order_and_uses_the_latest_screen() -> Result<(), Box<dyn std::error::Error>>
+    {
         use egui::Key as K;
         let ctx = egui::Context::default();
         let mut input = egui::RawInput::default();
@@ -736,7 +758,7 @@ mod tests {
         let mut pending = std::collections::VecDeque::new();
         ctx.run_ui(input, |ui| Controls::default().keyboard(ui, &mut pending))
             .drop_without_applying_deltas();
-        assert_eq!(pending.len(), 6);
+        check(pending.len() == 6, "wrong pending count")?;
         for (state, command) in [
             (View::Home, Command::Tap(PanelKey::Menu)),
             (View::Grid, Command::Tap(PanelKey::Digit(1))),
@@ -745,49 +767,68 @@ mod tests {
             (View::Editor, Command::Cancel),
             (View::Item, Command::Press(Key::Enter)),
         ] {
-            assert_eq!(
+            check(
                 pending
                     .pop_front()
-                    .and_then(|input| input.resolve(Some(state))),
-                Some(command)
-            );
+                    .and_then(|input| input.resolve(Some(state)))
+                    == Some(command),
+                "wrong pending command",
+            )?;
         }
+        Ok(())
     }
 
     #[test]
-    fn pointer_respects_the_firmware_navigation_state() {
-        assert_eq!(
-            click(View::Home, false, false, pos2(45.0, 241.0)),
-            Some(Command::Tap(PanelKey::Digit(1)))
-        );
-        assert_eq!(
-            click(View::Editor, true, false, pos2(237.0, 425.0)),
-            Some(Command::Cancel)
-        );
-        assert_eq!(
-            click(View::Home, false, false, pos2(237.0, 58.0)),
-            Some(Command::Turn(1))
-        );
+    fn pointer_respects_the_firmware_navigation_state() -> Result<(), Box<dyn std::error::Error>> {
+        check(
+            click(View::Home, false, false, pos2(45.0, 241.0))
+                == Some(Command::Tap(PanelKey::Digit(1))),
+            "digit key",
+        )?;
+        check(
+            click(View::Editor, true, false, pos2(237.0, 425.0)) == Some(Command::Cancel),
+            "cancel key",
+        )?;
+        check(
+            click(View::Home, false, false, pos2(237.0, 58.0)) == Some(Command::Turn(1)),
+            "dial turn",
+        )?;
         let menu = pos2(43.0, 178.0);
         let enter = pos2(141.0, 149.0);
-        assert!(matches!(
-            click(View::Home, false, false, menu),
-            Some(Command::Tap(PanelKey::Menu))
-        ));
-        assert!(matches!(
-            click(View::Group, true, false, enter),
-            Some(Command::Press(Key::Enter))
-        ));
-        assert!(click(View::Group, false, false, enter).is_none());
-        assert!(click(View::Item, false, false, enter).is_none());
-        assert!(click(View::Home, false, true, menu).is_none());
-        assert_eq!(
-            click(View::Home, false, false, pos2(45.0, 425.0)),
-            Some(Command::ToggleFm)
-        );
-        assert_eq!(
-            click(View::Home, false, false, pos2(237.0, 425.0)),
-            Some(Command::Remount)
-        );
+        check(
+            matches!(
+                click(View::Home, false, false, menu),
+                Some(Command::Tap(PanelKey::Menu))
+            ),
+            "menu key",
+        )?;
+        check(
+            matches!(
+                click(View::Group, true, false, enter),
+                Some(Command::Press(Key::Enter))
+            ),
+            "enter key",
+        )?;
+        check(
+            click(View::Group, false, false, enter).is_none(),
+            "enter must require can_enter",
+        )?;
+        check(
+            click(View::Item, false, false, enter).is_none(),
+            "item enter must require can_enter",
+        )?;
+        check(
+            click(View::Home, false, true, menu).is_none(),
+            "busy keypad must ignore menu",
+        )?;
+        check(
+            click(View::Home, false, false, pos2(45.0, 425.0)) == Some(Command::ToggleFm),
+            "FM toggle",
+        )?;
+        check(
+            click(View::Home, false, false, pos2(237.0, 425.0)) == Some(Command::Remount),
+            "remount",
+        )?;
+        Ok(())
     }
 }

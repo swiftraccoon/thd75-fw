@@ -16,6 +16,7 @@ use crate::{card, irq, mic, peer};
 pub(crate) const GPIO_IN: u64 = 0x01e2_6020;
 const RX_READY: u32 = (1 << 13) | (1 << 15);
 const TIMER2_COUNTER: u64 = 0x01f0_c010;
+const TIMER2_PERIOD: u64 = 0x01f0_c018;
 const TIMER2_COMPARE: u64 = 0x01f0_c068;
 // Task 15 sets these bits at 0xC00D5618 and clears them via 0xC00D5644.
 const RX_PENDING: u64 = 0xc23e_5d22;
@@ -304,12 +305,24 @@ fn wait_for_dsp(cpu: &mut Cpu<'_>) -> Result<()> {
 /// Resume App directly. The scheduler switches to the sleep task, where each
 /// subsequent IRQ returns to the same instruction after runnable tasks yield.
 pub(crate) fn start(cpu: &mut Cpu<'_>, factory: bool, reply: bool) -> Result<()> {
+    run_app(cpu, factory)?;
+    let reply = reply && !factory;
+    if reply {
+        peer::exchange(cpu)?;
+    } else if !factory {
+        wait_for_dsp(cpu)?;
+    }
+    finish_startup(cpu, factory, reply)
+}
+
+// The disposable handshake uses the same task boundary, but gets its
+// first publication from the interrupt path in the loaded DSP image.
+pub(crate) fn run_app(cpu: &mut Cpu<'_>, factory: bool) -> Result<()> {
     let pc = cpu.reg_read(Arm::PC)?;
     ensure!(
         current(cpu)? == 16 && pc == 0xc00b_7f58,
         "expected App entry"
     );
-    let reply = reply && !factory;
     run(cpu, pc | 1, SLEEP)?;
     ensure!(
         current(cpu)? == 2 && num(cpu, 0xc23e_576f, 1)? == 1,
@@ -319,11 +332,21 @@ pub(crate) fn start(cpu: &mut Cpu<'_>, factory: bool, reply: bool) -> Result<()>
         cpu.get_data().devices.dsp_copied != factory,
         "unexpected DSP copy state"
     );
-    if reply {
-        peer::exchange(cpu)?;
-    } else if !factory {
-        wait_for_dsp(cpu)?;
-    }
+    Ok(())
+}
+
+fn finish_startup(cpu: &mut Cpu<'_>, factory: bool, reply: bool) -> Result<()> {
+    finish_startup_with(cpu, factory, reply, peer::after_startup)
+}
+
+// Both routes must finish servicing the tick 8 commands before the
+// card mount. The disposable handshake runs the loaded DSP for them.
+pub(crate) fn finish_startup_with(
+    cpu: &mut Cpu<'_>,
+    factory: bool,
+    reply: bool,
+    after: impl FnOnce(&mut Cpu<'_>) -> Result<()>,
+) -> Result<()> {
     ensure!(
         cpu.get_data().devices.keyboard_ready && num(cpu, 0xc23e_5e8c, 1)? == 1,
         "keyboard startup missing"
@@ -346,7 +369,7 @@ pub(crate) fn start(cpu: &mut Cpu<'_>, factory: bool, reply: bool) -> Result<()>
         return Ok(());
     }
     if reply {
-        peer::after_startup(cpu)?;
+        after(cpu)?;
     }
 
     irq::advance(cpu, 1)?;
@@ -372,6 +395,108 @@ pub(crate) fn start(cpu: &mut Cpu<'_>, factory: bool, reply: bool) -> Result<()>
         // the second receiver (0x2800) and changes the startup exchange.
         let receivers = num(cpu, RX_PENDING, 2)? & (BAND_A_B | BROADCAST_FM);
         peer::finish(cpu, receivers == (BAND_A | BROADCAST_FM))?;
+    }
+    Ok(())
+}
+
+/// TIMER2 time since the last IRQ 76, in serial audio blocks. The guest
+/// reprograms CMP2 more frequently when tuning than during steady reception.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AdcClock {
+    counter: u32,
+    elapsed: u32,
+}
+
+impl AdcClock {
+    /// Advance half a millisecond. The caller delivers a due compare before
+    /// the next DSP interrupt. A compare outside the timed loop, such as
+    /// one during a panel retune, starts a new interval.
+    pub(crate) fn advance(&mut self, cpu: &Cpu<'_>) -> Result<bool> {
+        let counter = num(cpu, TIMER2_COUNTER, 4)?;
+        if counter != self.counter {
+            self.counter = counter;
+            self.elapsed = 0;
+        }
+        let period = num(cpu, TIMER2_PERIOD, 4)?;
+        let deadline = num(cpu, TIMER2_COMPARE, 4)?;
+        let blocks = compare_blocks(counter, deadline, period)?;
+        self.elapsed += 1;
+        if self.elapsed < blocks {
+            return Ok(false);
+        }
+        self.elapsed = 0;
+        Ok(true)
+    }
+}
+
+// V1.03 advances CMP0 by 928,000 counts per ARM tick and wraps both
+// compares at PRD12. A 20-block tick gives 46,400 counts per bank.
+fn compare_blocks(counter: u32, deadline: u32, period: u32) -> Result<u32> {
+    const PER_BANK: u32 = 928_000 / crate::dsp::Block::BLOCKS_PER_TICK;
+    ensure!(
+        period == 9_280_000 && counter <= period && deadline <= period,
+        "invalid TIMER2 counter {counter}, CMP2 {deadline}, PRD12 {period}"
+    );
+    let counts = if deadline > counter {
+        deadline - counter
+    } else {
+        period - counter + deadline
+    };
+    ensure!(
+        counts > 0 && counts.is_multiple_of(PER_BANK),
+        "unexpected TIMER2 compare interval {counts}"
+    );
+    Ok(counts / PER_BANK)
+}
+
+#[test]
+fn receiver_compare_preserves_short_deadlines_and_timer_wrap()
+-> Result<(), Box<dyn std::error::Error>> {
+    const PERIOD: u32 = 9_280_000;
+    for millis in 1..=5 {
+        let step = 92_800 * millis;
+        assert_eq!(compare_blocks(0, step, PERIOD)?, 2 * millis);
+        assert_eq!(
+            compare_blocks(PERIOD - 92_800, step - 92_800, PERIOD)?,
+            2 * millis
+        );
+    }
+    assert_eq!(compare_blocks(PERIOD, 464_000, PERIOD)?, 10);
+    assert!(compare_blocks(0, 92_801, PERIOD).is_err());
+    assert!(compare_blocks(0, PERIOD + 1, PERIOD).is_err());
+    assert!(compare_blocks(PERIOD + 1, 0, PERIOD).is_err());
+    assert!(compare_blocks(0, 92_800, 0).is_err());
+    Ok(())
+}
+
+#[test]
+fn receiver_clock_follows_rearmed_deadlines_and_external_compares()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::nor::{CAPACITY, Nor};
+
+    let mut cpu = crate::machine::create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
+    cpu.mem_map(0x01f0_c000, 4096, Prot::READ | Prot::WRITE)?;
+    word(&mut cpu, TIMER2_PERIOD, 9_280_000)?;
+    let mut clock = AdcClock::default();
+    // Match the first three intervals of a V1.03 cold start.
+    for (counter, deadline, blocks) in [(0, 92_800, 2), (92_800, 185_600, 2), (185_600, 371_200, 4)]
+    {
+        word(&mut cpu, TIMER2_COUNTER, counter)?;
+        word(&mut cpu, TIMER2_COMPARE, deadline)?;
+        for n in 1..=blocks {
+            assert_eq!(clock.advance(&cpu)?, n == blocks);
+        }
+    }
+
+    // A panel action can deliver IRQ 76 outside the stream. Its new
+    // interval starts with a fresh phase even across the timer wrap.
+    word(&mut cpu, TIMER2_COUNTER, 371_200)?;
+    word(&mut cpu, TIMER2_COMPARE, 464_000)?;
+    assert!(!clock.advance(&cpu)?);
+    word(&mut cpu, TIMER2_COUNTER, 9_187_200)?;
+    word(&mut cpu, TIMER2_COMPARE, 371_200)?;
+    for n in 1..=10 {
+        assert_eq!(clock.advance(&cpu)?, n == 10);
     }
     Ok(())
 }
@@ -404,11 +529,24 @@ pub(crate) fn settle(cpu: &mut Cpu<'_>) -> Result<()> {
                 compares < 48,
                 "receiver did not settle within 48 comparisons"
             );
-            if crate::reception::active(cpu)? {
-                mic::drain(cpu, 255)?;
+            // A retune may arrive while the ARM's sleep request is
+            // still in flight or after the DSP has entered Battery Saver.
+            // Task 15 needs the audio interrupts that complete the
+            // transition. Bound wake ticks separately because the
+            // guest varies the number of compares while tuning.
+            if cpu.get_data().dsp.is_some()
+                && (num(cpu, 0x8000_012c, 1)? == 1 || num(cpu, 0x8000_0130, 1)? == 1)
+            {
+                ensure!(ticks < 48, "receiver did not wake within 48 ticks");
+                irq::advance(cpu, 1)?;
+                ticks += 1;
+            } else {
+                if crate::reception::active(cpu)? {
+                    mic::drain(cpu, 255)?;
+                }
+                compare(cpu)?;
+                compares += 1;
             }
-            compare(cpu)?;
-            compares += 1;
         } else if pending & BROADCAST_FM != 0 {
             // WFM uses a system timer. Let the guest complete its wait
             // before another numeric entry can become a panel shortcut.

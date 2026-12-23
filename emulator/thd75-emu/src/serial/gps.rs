@@ -157,7 +157,7 @@ impl Radio {
     /// Rejects invalid coordinates, a zero delay, timer overflow or an
     /// inactive UART. Delivery errors surface while advancing the guest.
     pub fn schedule_gps(&mut self, delay_ticks: u32, fix: Position) -> Result<()> {
-        ensure!(super::active(&self.cpu), "GPS requires DSP reply mode");
+        ensure!(super::active(&self.cpu), "GPS requires DSP service");
         ensure!(delay_ticks > 0, "GPS delay must be positive");
         if let Some((lat, lon)) = fix {
             check_fix(lat, lon)?;
@@ -227,14 +227,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn locations_round_to_four_decimal_minutes() {
+    fn locations_round_to_four_decimal_minutes() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(coordinate(-75_123_456, 'E', 'W', 3), "07507.4074,W");
         assert_eq!(coordinate(89_999_999, 'N', 'S', 2), "8959.9999,N");
         assert_eq!(coordinate(0, 'N', 'S', 2), "0000.0000,N");
+        let [rmc, ..] = sentences("132158", "141226", Some((0, -75_123_456)))?;
+        assert!(rmc.contains("07507.4074,W"), "unexpected RMC {rmc}");
+        Ok(())
     }
 
     #[test]
-    fn valid_and_void_nmea() -> Result<()> {
+    fn valid_and_void_nmea() -> Result<(), Box<dyn std::error::Error>> {
         let (time, date) = ("132158", "141226");
         let [rmc, ..] = sentences(time, date, Some((-90_000_000, 180_000_000)))?;
         assert_eq!(

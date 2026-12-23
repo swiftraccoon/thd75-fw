@@ -187,11 +187,11 @@ impl Radio {
     fn require_config_home(&self) -> Result<()> {
         self.require_shortcuts()?;
         ensure!(
-            self.dsp == DspMode::Reply
+            self.dsp != DspMode::Timeout
                 && display::navigation(&self.cpu)?.0 == View::Home
                 && num(&self.cpu, devices::FS_STATE, 1)? == 2
                 && !self.cpu.get_data().nor.is_pending(),
-            "configuration transfer requires Home and a mounted card in DSP reply mode"
+            "configuration transfer requires Home, DSP service and a mounted card"
         );
         Ok(())
     }
@@ -210,7 +210,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires Home, an unlocked keypad and a mounted card in reply mode.
+    /// Requires Home, an unlocked keypad, DSP service and a mounted card.
     /// A failure can leave changed settings, a dialog or a partial file
     /// on the card.
     pub fn export_config(&mut self) -> Result<Vec<u8>> {
@@ -259,7 +259,7 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires Home, an unlocked keypad and a mounted card in reply mode.
+    /// Requires Home, an unlocked keypad, DSP service and a mounted card.
     /// A bad size, header, import or restart leaves the original guest
     /// and profile untouched. The header check cannot establish the source
     /// or integrity of the settings.
@@ -295,8 +295,8 @@ impl Radio {
     ///
     /// # Errors
     ///
-    /// Requires Home, an unlocked keypad and a mounted card in DSP reply
-    /// mode. Rejects malformed files, failed imports, startup failures and
+    /// Requires Home, an unlocked keypad and a mounted card with DSP
+    /// service. Rejects malformed files, failed imports, startup failures and
     /// incomplete exports. The original guest stays in place on failure.
     pub fn check_config(&mut self, bytes: &[u8]) -> Result<ConfigReport> {
         validate(bytes)?;
@@ -412,7 +412,7 @@ mod tests {
     use std::{env, path::PathBuf};
 
     #[test]
-    fn only_repeater_confirmation_gets_the_list_budget() -> Result<()> {
+    fn only_repeater_confirmation_gets_the_list_budget() -> Result<(), Box<dyn std::error::Error>> {
         use crate::{machine, nor};
         let mut cpu = machine::create(nor::Nor::new(&[], vec![0xff; nor::CAPACITY])?)?;
         cpu.mem_map(0xc23e_0000, 0x6000, unicorn_engine::Prot::ALL)?;
@@ -432,7 +432,8 @@ mod tests {
     }
 
     #[test]
-    fn count_header_payload_and_memory_changes_separately() -> Result<()> {
+    fn count_header_payload_and_memory_changes_separately() -> Result<(), Box<dyn std::error::Error>>
+    {
         let mut source = vec![0xff; Radio::CONFIG_SIZE];
         source
             .first_chunk_mut::<22>()
@@ -465,7 +466,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn disposable_check_preserves_live_radio() -> Result<()> {
+    fn disposable_check_preserves_live_radio() -> Result<(), Box<dyn std::error::Error>> {
         let mut radio = stock()?;
         radio.tune(145_500)?;
         radio.store_memory(12)?;
@@ -509,17 +510,19 @@ mod tests {
     }
 
     #[test]
-    fn reject_wrong_file_or_version() {
+    fn reject_wrong_file_or_version() -> Result<(), Box<dyn std::error::Error>> {
         let mut file = vec![0xff; Radio::CONFIG_SIZE];
-        assert!(validate(&file).is_err());
+        assert!(validate(&file).is_err(), "accepted erased header");
         let magic = b"TH-D75\xff\xffV1.03\xff\xff\xffTH-D75";
-        if let Some(prefix) = file.first_chunk_mut::<22>() {
-            prefix.copy_from_slice(magic);
-        }
-        assert!(validate(&file).is_ok());
+        let prefix = file
+            .first_chunk_mut::<22>()
+            .context("short config header")?;
+        prefix.copy_from_slice(magic);
+        validate(&file)?;
         let _ = file.pop();
-        assert!(validate(&file).is_err());
-        assert!(validate(&[]).is_err());
+        assert!(validate(&file).is_err(), "accepted short config");
+        assert!(validate(&[]).is_err(), "accepted empty config");
+        Ok(())
     }
 
     fn stock() -> Result<Radio> {
@@ -530,7 +533,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn firmware_exports_and_restores_on_a_second_radio() -> Result<()> {
+    fn firmware_exports_and_restores_on_a_second_radio() -> Result<(), Box<dyn std::error::Error>> {
         let mut first = stock()?;
         first.tune(145_500)?;
         first.store_memory(12)?;
@@ -574,7 +577,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires local V1.03 sections"]
-    fn raw_shortcuts_export_and_restore() -> Result<()> {
+    fn raw_shortcuts_export_and_restore() -> Result<(), Box<dyn std::error::Error>> {
         let mut radio = stock()?;
         let mut first = radio.export_config()?;
         // Keep the model and version intact. An invalid header field at
@@ -626,8 +629,10 @@ mod tests {
         ] {
             radio.tap(key)?;
         }
-        ensure!(restart_prompt(&radio.cpu)?, "guest restore missing");
+        if !restart_prompt(&radio.cpu)? {
+            return Err(anyhow::anyhow!("guest restore missing").into());
+        }
         radio.tap(Key::Ab)?;
-        radio.require_config_home()
+        Ok(radio.require_config_home()?)
     }
 }

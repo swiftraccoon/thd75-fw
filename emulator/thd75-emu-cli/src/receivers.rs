@@ -31,7 +31,7 @@ impl Event {
             Action::Inspect
                 | Action::Channels(channels::Action::List)
                 | Action::Lab(lab::Action::Read | lab::Action::History)
-                | Action::Dsp(dsp::Action::Info | dsp::Action::Receive(..))
+                | Action::Dsp(dsp::Action::Probe(_) | dsp::Action::Receive(..))
         )
     }
 }
@@ -125,6 +125,12 @@ impl Bench {
 
 pub(super) fn run(path: &Path, source: &Path, options: &Options) -> Result<()> {
     let bench = Bench::parse(&Replay::read_text(path)?)?;
+    for event in &bench.events {
+        event
+            .action
+            .validate_dsp(options.dsp)
+            .with_context(|| format!("line {}", event.line))?;
+    }
     let mut guests = Vec::new();
     let mut build = None;
     for rx in bench.receivers {
@@ -171,20 +177,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn diagnostic_headings_cover_each_stderr_action() -> Result<()> {
+    fn diagnostic_headings_cover_each_stderr_action() -> Result<(), Box<dyn std::error::Error>> {
         for action in [
             "inspect",
             "memories",
             "lab",
             "aprs-history",
             "dsp-info",
+            "dsp-handshake",
+            "dsp-stream",
+            "dsp-receive",
+            "dsp-continuous",
+            "dsp-run:off=60,off-hit=30,on=58,hit=32",
             "tone-hz:144000000:128:885",
             "dcs:144000000:128:023",
             "wait:2",
         ] {
             let bench = Bench::parse(&format!("receiver A 0\nreceiver B 15\n*> {action}"))?;
             let [event] = bench.events.as_slice() else {
-                anyhow::bail!("missing diagnostic event")
+                return Err("missing diagnostic event".into());
             };
             assert_eq!(event.diagnostic(), action != "wait:2", "{action}");
         }
@@ -192,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_before_launch() -> Result<()> {
+    fn validate_before_launch() -> Result<(), Box<dyn std::error::Error>> {
         let bench = Bench::parse(include_str!("../../scenarios/receivers.txt"))?;
         assert_eq!(bench.receivers.len(), 2);
         for line in [

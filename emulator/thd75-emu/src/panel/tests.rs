@@ -18,7 +18,7 @@ fn stock(dsp: DspMode) -> Result<Radio> {
 }
 
 #[test]
-fn physical_keys_and_aliases() -> Result<()> {
+fn physical_keys_and_aliases() -> Result<(), Box<dyn std::error::Error>> {
     let mut seen = BTreeSet::new();
     for name in
         "mode menu ab f moni up down left right enter 0 1 2 3 4 5 6 7 8 9 * #".split_whitespace()
@@ -38,7 +38,7 @@ fn physical_keys_and_aliases() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn tuning_both_bands_and_key_repeat() -> Result<()> {
+fn tuning_both_bands_and_key_repeat() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock(DspMode::Reply)?;
     let home = radio.frame_digest()?;
     assert_eq!(radio.active_band()?, 'A');
@@ -74,7 +74,7 @@ fn tuning_both_bands_and_key_repeat() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn hold_modifier_toggles_guest_lock() -> Result<()> {
+fn hold_modifier_toggles_guest_lock() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock(DspMode::Reply)?;
     let home = radio.frame_digest()?;
     let initial = radio.cpu.get_data().devices.ticks;
@@ -101,7 +101,7 @@ fn hold_modifier_toggles_guest_lock() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn store_and_recall_across_records() -> Result<()> {
+fn store_and_recall_across_records() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock(DspMode::Reply)?;
     assert!(radio.store_memory(1000).is_err());
     assert!(radio.recall_memory(12).is_err());
@@ -128,7 +128,7 @@ fn store_and_recall_across_records() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn timeout_mode_rejects_high_level_tuning() -> Result<()> {
+fn timeout_mode_rejects_high_level_tuning() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock(DspMode::Timeout)?;
     assert!(radio.tune(145_500).is_err());
     assert!(radio.store_memory(0).is_err());
@@ -139,7 +139,7 @@ fn timeout_mode_rejects_high_level_tuning() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn edit_and_clear_channel_from_vfo_and_mr() -> Result<()> {
+fn edit_and_clear_channel_from_vfo_and_mr() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock(DspMode::Reply)?;
     assert_eq!(radio.memory_name(0)?, None);
     assert!(radio.rename_memory(0, "missing").is_err());
@@ -180,7 +180,7 @@ fn edit_and_clear_channel_from_vfo_and_mr() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn frequency_bands_and_broadcast_fm() -> Result<()> {
+fn frequency_bands_and_broadcast_fm() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock(DspMode::Reply)?;
     radio.hold(PanelKey::Right, 120)?;
     assert_eq!(radio.frequency_hz()?, 430_000_000);
@@ -199,7 +199,7 @@ fn frequency_bands_and_broadcast_fm() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn keyboard_chords_deliver_both_edges_in_order() -> Result<()> {
+fn keyboard_chords_deliver_both_edges_in_order() -> Result<(), Box<dyn std::error::Error>> {
     let mut radio = stock(DspMode::Reply)?;
     let start = radio.telemetry().ticks;
     let key = PanelKey::Function;
@@ -229,7 +229,8 @@ fn keyboard_chords_deliver_both_edges_in_order() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn text_uses_guest_alphabets_and_preserves_unsaved_tuning() -> Result<()> {
+fn text_uses_guest_alphabets_and_preserves_unsaved_tuning() -> Result<(), Box<dyn std::error::Error>>
+{
     use crate::Key;
     let mut radio = stock(DspMode::Reply)?;
     radio.tune(145_500)?;
@@ -292,7 +293,8 @@ fn text_uses_guest_alphabets_and_preserves_unsaved_tuning() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn alternate_text_editor_uses_its_three_character_cycle() -> Result<()> {
+fn alternate_text_editor_uses_its_three_character_cycle() -> Result<(), Box<dyn std::error::Error>>
+{
     use crate::Key;
     let dir = env::var_os("THD75_SECTIONS").context("set THD75_SECTIONS")?;
     let boot = env::var_os("THD75_BOOT").map(PathBuf::from);
@@ -312,7 +314,7 @@ fn alternate_text_editor_uses_its_three_character_cycle() -> Result<()> {
 
 #[test]
 #[ignore = "requires local V1.03 sections"]
-fn tuning_step_and_menu_round_trip() -> Result<()> {
+fn tuning_step_and_menu_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     use crate::Key;
     let mut radio = stock(DspMode::Reply)?;
     // The factory input-0 VFO step rounds this entry. One step in

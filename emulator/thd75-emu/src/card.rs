@@ -212,7 +212,7 @@ mod tests {
     use unicorn_engine::Prot;
 
     #[test]
-    fn blank_matches_fat16_fixture() -> Result<()> {
+    fn blank_matches_fat16_fixture() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
             digest(&blank()?),
             "6af25d97da7909dd871b9099cd8a98cff57f3a5c6736e28a56d62eb3ed2de533"
@@ -221,9 +221,12 @@ mod tests {
     }
 
     #[test]
-    fn sector_roundtrip_and_limits() -> Result<()> {
+    fn sector_roundtrip_and_limits() -> Result<(), Box<dyn std::error::Error>> {
         let mut cpu = create(Nor::new(&[], vec![0xff; CAPACITY])?)?;
-        ensure!(install(&mut cpu, Some(vec![0; SECTOR])).is_err());
+        assert!(
+            install(&mut cpu, Some(vec![0; SECTOR])).is_err(),
+            "accepted short SD card"
+        );
         install(&mut cpu, None)?;
         let base = 0xc028_0000;
         cpu.mem_map(base, 4096, Prot::READ | Prot::WRITE)?;
@@ -267,7 +270,8 @@ mod tests {
     }
 
     #[test]
-    fn capture_directory_follows_fragmented_chains_and_rejects_cycles() -> Result<()> {
+    fn capture_directory_follows_fragmented_chains_and_rejects_cycles()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut card = Card {
             disk: blank()?,
             ..Card::default()

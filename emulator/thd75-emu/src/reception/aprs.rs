@@ -15,6 +15,8 @@ use anyhow::{Result, ensure};
 const RING: u64 = 0xc3d4_1000;
 const WORKSPACE: u64 = 0xc23b_b87c;
 
+#[cfg(test)]
+mod afsk;
 mod history;
 mod report;
 pub use history::AprsMessage;
@@ -28,14 +30,20 @@ impl Radio {
     ///
     /// Returns errors when guest receiver state cannot be read.
     pub fn aprs_ready(&self) -> Result<bool> {
+        Ok(self.dsp == DspMode::Reply && self.aprs_listening()?)
+    }
+
+    /// Whether the guest is listening for APRS on a settled data band,
+    /// independent of the DSP backend. Native receive checks use this
+    /// after enabling APRS in firmware DSP mode.
+    pub(crate) fn aprs_listening(&self) -> Result<bool> {
         // 0xC008BEF8 distinguishes APRS (1) and KISS (2). 0xC00D6EAC
         // selects the data band before forwarding the ring descriptor.
         let band = num(&self.cpu, 0xc23e_59fd, 1)?;
         // The group 3 command 0x91 dispatch table at 0xC0142830
         // selects the ring handler only in state 6. A numbered message
         // can leave A in state 2 while B remains in state 6.
-        Ok(self.dsp == DspMode::Reply
-            && num(&self.cpu, 0xc23e_59a4, 1)? == 1
+        Ok(num(&self.cpu, 0xc23e_59a4, 1)? == 1
             && num(&self.cpu, 0xc23e_59fc, 1)? == 1
             && band <= 1
             && num(&self.cpu, 0xc23e_4558 + 2 * u64::from(band), 2)? == 6
